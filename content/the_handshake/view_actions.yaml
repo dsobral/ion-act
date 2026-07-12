@@ -1,0 +1,49 @@
+intro: |
+  THE MARKET AT DUSK -- a cramped stall stacked with bolts of dyed silk.
+
+  Rhoswen, a rival trader, has cornered the last shipment before the
+  caravan season ends. You need it more than she needs your gold.
+
+  Commands: offer <price>, haggle, threaten, agree, leave, wait, quit.
+
+location_descriptions:
+  stall: >-
+    Lantern light on stacked silk. Rhoswen's arms are crossed; she is in
+    no hurry at all.
+
+templates:
+  Open: >-
+    "Fifty gold for the lot," Rhoswen says, not looking up. "And that's
+    already a favor, given who's asking."
+
+  Haggled: >-
+    Rhoswen's mouth twitches -- almost a smile. "Now we're talking. Go on,
+    then."
+
+  Threatened: >-
+    Rhoswen's eyes go cold. "Careful. I have other buyers, and considerably
+    more patience for them than for you."
+
+  Accepted: >-
+    Rhoswen spits in her palm and offers her hand. "Done. Don't make me
+    regret it."
+
+  Rejected: >-
+    Rhoswen waves a hand, unimpressed. "That's not an offer, that's an
+    insult with a number attached."
+
+  PatienceOut: >-
+    Rhoswen turns her back and begins wrapping the silk for someone else.
+    "We're finished here."
+
+  WalkedAway: >-
+    You turn and go. Whatever this shipment was worth, it wasn't worth
+    this.
+
+  Stalled: >-
+    Neither of you moves. The lantern gutters. Eventually a boy comes to
+    say the caravan gate is closing -- and the moment, whatever it was,
+    passes.
+
+  Idle: >-
+    Rhoswen waits, arms crossed, entirely unbothered by the silence.

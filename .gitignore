@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+*.egg-info/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Mateas & Stern's own copyrighted academic papers (GDC 2003 paper,
+# CMU-CS-02-206 PhD thesis) -- referenced and extensively quoted in
+# docs/01-beat-concept-and-literature.md, but not redistributed here.
+# Sobral_MSC.pdf (the author's own thesis) is intentionally tracked.
+other_papers/

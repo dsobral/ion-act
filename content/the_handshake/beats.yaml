@@ -1,0 +1,101 @@
+# The Handshake -- the plot, as beats. Every goal here is handled by the
+# generic "narrator"/"rhoswen" agents the loader auto-builds (see
+# ion_act/content.py::_load_cast) since this story has no cast.py: proof
+# that autonomous per-character Python logic (as in Tea for Three's
+# cast.py) is an opt-in, not a requirement.
+#
+# No story_arcs: pacing-arc scoring is optional (doc 1 Sec. 2.3); this
+# story's beats compete purely on priority/weight instead.
+
+beats:
+  - id: b_open
+    precondition: "always"
+    priority: 1000
+    goals:
+      - kind: open
+        actor: narrator
+        action: {verb: Open}
+
+  - id: b_haggle
+    precondition: "did('Haggle') and story('patience') > 0"
+    priority: 500
+    repeatable: true
+    effects: {trust: 1}
+    goals:
+      - kind: react
+        actor: narrator
+        action: {verb: Haggled}
+
+  - id: b_threaten
+    precondition: "did('Threaten')"
+    priority: 500
+    repeatable: true
+    effects: {patience: -2, trust: -1}
+    goals:
+      - kind: react
+        actor: narrator
+        action: {verb: Threatened}
+
+  - id: b_offer_accepted
+    precondition: "did('Offer') and story('trust') >= 2"
+    priority: 800
+    effects: {deal_struck: 1}
+    ends_story: deal_struck
+    goals:
+      - kind: resolve
+        actor: narrator
+        action: {verb: Accepted}
+
+  - id: b_offer_rejected
+    precondition: "did('Offer') and story('trust') < 2"
+    priority: 500
+    repeatable: true
+    goals:
+      - kind: react
+        actor: narrator
+        action: {verb: Rejected}
+
+  - id: b_patience_runs_out
+    precondition: "story('patience') <= 0"
+    priority: 1000
+    ends_story: deal_collapsed
+    goals:
+      - kind: resolve
+        actor: narrator
+        action: {verb: PatienceOut}
+
+  - id: b_walked_away
+    precondition: "did('Leave')"
+    priority: 1000
+    ends_story: walked_away
+    goals:
+      - kind: resolve
+        actor: narrator
+        action: {verb: WalkedAway}
+
+  - id: b_negotiation_stalls
+    precondition: "beats_played >= 10"
+    priority: 1000
+    ends_story: stalled
+    goals:
+      - kind: resolve
+        actor: narrator
+        action: {verb: Stalled}
+
+  - id: b_idle
+    # A real playtesting find: `beats_played` only advances when a beat is
+    # *selected*, not once per turn. Without an always-satisfied,
+    # lowest-priority ambient beat to soak up "do nothing" turns
+    # (haggle/threaten/offer/leave all unsatisfied), b_negotiation_stalls'
+    # `beats_played >= 10` could never actually be reached -- the one
+    # catch-all meant to rescue passive play would itself never fire. Tea
+    # for Three had this covered implicitly (b_arrive_drawing_room's nudge
+    # is repeatable and fires on every turn spent in the garden); a
+    # single-location story like this one needs it made explicit.
+    precondition: "always"
+    priority: -10
+    repeatable: true
+    goals:
+      - kind: idle
+        actor: narrator
+        action: {verb: Idle}

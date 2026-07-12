@@ -1,0 +1,25 @@
+# The Handshake -- a short market negotiation. Written to exercise the
+# generalized content loader with a story that (a) uses genuinely
+# different discourse verbs (see discourse.yaml), (b) has no custom
+# cast.py (Rhoswen is a fully generic agent), and (c) has a single
+# location and no story_arcs, proving both are optional too.
+
+player: trader
+
+story_values:
+  trust: 0
+  patience: 3
+  deal_struck: 0
+
+entities:
+  - id: trader
+    type: character
+    location: stall
+    properties:
+      name: "you"
+
+  - id: rhoswen
+    type: character
+    location: stall
+    properties:
+      name: "Rhoswen"

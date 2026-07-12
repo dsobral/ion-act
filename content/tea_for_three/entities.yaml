@@ -1,0 +1,64 @@
+# Tea for Three -- entities and initial story values.
+# See docs/02-implementation-plan.md Sec. 7.2 for the domain design this
+# implements.
+
+player: detective
+
+story_values:
+  tension: 0
+  suspicion_whitfield: 0
+  suspicion_delacroix: 0
+  clue_sugar_bowl: 0
+  clue_ledger: 0
+  clue_letter: 0
+
+entities:
+  - id: detective
+    type: character
+    location: garden
+    properties:
+      name: "you"
+
+  - id: colonel_whitfield
+    type: character
+    location: drawing_room
+    properties:
+      name: "Colonel Whitfield"
+
+  - id: miss_delacroix
+    type: character
+    location: drawing_room
+    properties:
+      name: "Miss Delacroix"
+
+  - id: mrs_abernathy
+    type: character
+    location: drawing_room
+    properties:
+      name: "Mrs. Abernathy"
+      conscious: false
+
+  - id: teapot
+    type: object
+    location: drawing_room
+    properties:
+      name: "the teapot"
+
+  - id: sugar_bowl
+    type: object
+    location: drawing_room
+    properties:
+      name: "the sugar bowl"
+      swapped: true
+
+  - id: ledger
+    type: object
+    location: study
+    properties:
+      name: "the household ledger"
+
+  - id: letter
+    type: object
+    location: study
+    properties:
+      name: "the disinheritance letter"

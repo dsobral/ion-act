@@ -1,0 +1,78 @@
+# Tea for Three -- the view-action language: text templates keyed by
+# domain verb, location descriptions, and the story's intro. This is the
+# *only* file that knows the story is presented as text -- a future
+# graphical/web Presentation would replace this file (and TemplateNarrator/
+# ConsoleView), not beats.yaml or entities.yaml. See doc 1 Sec. 3.2 and
+# doc 2 Sec. 2.5.
+
+intro: |
+  ASHCOMBE MANOR -- mid-afternoon.
+
+  You are a family friend, taking the air in the garden, when a cry
+  rings out from the drawing room.
+
+  Commands: go <place>, examine <thing>, accuse <name>, ask about <topic>,
+  comfort <name>, deny, leave, quit.
+
+location_descriptions:
+  garden: >-
+    Roses, a stone bench, and the low hum of afternoon insects.
+    The drawing-room windows are visible across the lawn.
+  drawing_room: >-
+    Sunlight through lace curtains falls across a tea service for three,
+    one cup overturned on the carpet. Colonel Whitfield paces near the
+    window; Miss Delacroix kneels beside Mrs. Abernathy's chair.
+  study: >-
+    Bookshelves, a heavy desk, and the particular quiet of a room
+    nobody is supposed to be in right now.
+
+templates:
+  Say: "{text}"
+
+  Collapse: >-
+    Mrs. Abernathy gives a soft cry, drops her teacup, and slumps sideways
+    in her chair. The tea service rattles. For a moment nobody moves.
+
+  Nudge: >-
+    From the garden you can hear raised, worried voices coming from the
+    drawing room.
+
+  RevealSugarBowl: >-
+    You look closely at the sugar bowl. The porcelain doesn't quite match
+    the rest of the tea service -- this isn't the bowl that usually sits
+    on this table. Someone swapped it.
+
+  RevealLedger: >-
+    The household ledger lies open on the desk. Near the bottom, in Mrs.
+    Abernathy's neat hand, a note: to discuss "certain irregular
+    withdrawals" with the Colonel this very afternoon.
+
+  RevealLetter: >-
+    Tucked beneath the blotter is a half-finished letter in Mrs.
+    Abernathy's hand, disinheriting "my companion, Miss Delacroix,
+    effective immediately" -- dated yesterday.
+
+  ConfrontWhitfield: >-
+    Colonel Whitfield's face goes gray. "Yes -- yes, alright, I owe her
+    money, a great deal of it. But I never touched that tea, I swear it."
+    He looks, for the first time, entirely sincere.
+
+  ConfrontDelacroix: >-
+    Miss Delacroix's composure finally cracks. Her eyes dart to the sugar
+    bowl, then to the study door, then back to you.
+
+  Confess: >-
+    "She was going to throw me out with nothing," Miss Delacroix says
+    quietly, "after everything I did for this family." She doesn't resist
+    as you send for the constable. In the corner, Mrs. Abernathy's
+    eyelids flutter -- she will live to see justice done.
+
+  AccuseWrongfully: >-
+    The room goes cold. Without real evidence, your accusation lands
+    nowhere -- if anything, you may have shown your hand too soon.
+
+  Timeout: >-
+    Mrs. Abernathy stirs at last, pressing a hand to her temple. "It was
+    Delacroix," she whispers hoarsely, before you'd worked it out
+    yourself. "I saw her at the sugar bowl." The truth comes out -- but
+    not because of you.

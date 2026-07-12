@@ -1,0 +1,23 @@
+# The Handshake's own vocabulary -- deliberately different verbs from Tea
+# for Three's (accuse/examine/go/...), to exercise
+# ion_act.content._load_discourse's per-story override path. "offer" and
+# "agree" both resolve to the same `offer` act: either proposing your own
+# price or accepting Rhoswen's is "making an offer" as far as the beats
+# are concerned (see b_offer_accepted's precondition in beats.yaml) --
+# proof the verb table is many-phrases-to-one-kind, same as Tea for
+# Three's "examine"/"inspect"/"look at" all mapping to `examine`.
+
+verbs:
+  - {phrase: "offer", kind: offer}
+  - {phrase: "agree", kind: offer}
+  - {phrase: "haggle", kind: haggle}
+  - {phrase: "threaten", kind: threaten}
+  - {phrase: "leave", kind: leave}
+  - {phrase: "wait", kind: wait}
+
+acts:
+  offer: {domain_verb: Offer, arg: topic}
+  haggle: {domain_verb: Haggle}
+  threaten: {domain_verb: Threaten}
+  leave: {domain_verb: Leave}
+  wait: {domain_verb: Wait}

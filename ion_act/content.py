@@ -1,0 +1,331 @@
+"""Loads a `Story` (entities + beats + view actions + vocabulary + cast)
+from a content directory of YAML files -- docs/02-implementation-plan.md
+Sec. 3 and Sec. 7. This is where the domain/view separation from doc 1
+Sec. 3.2 becomes concrete: everything in beats.yaml is pure plot data,
+everything in view_actions.yaml is pure presentation data, and neither
+references the other's internals.
+
+A content directory is:
+    entities.yaml       -- required: entities, story values, `player:` id
+    beats.yaml           -- required: story_arcs, beats
+    view_actions.yaml     -- required: intro, location_descriptions, templates
+    discourse.yaml         -- required: this story's own verb vocabulary
+                              (see ion_act/discourse.py). There is no
+                              implicit fallback -- every story, including
+                              Tea for Three, defines its own; nothing
+                              about the engine is coupled to any one
+                              story's vocabulary.
+    cast.py                  -- optional: exposes build_cast(world, player_id)
+                              -> Cast for characters whose autonomy genuinely
+                              needs Python (see agents.ReactiveRule,
+                              docs/05-cast-yaml.md for exactly what that is
+                              and isn't). Takes priority over cast.yaml if
+                              a story somehow has both.
+    cast.yaml                -- optional: a declarative alternative to cast.py
+                              covering the common "conditioned, non-repeating
+                              dialogue pool" pattern (ion_act/variant_rules.py),
+                              with the actual dialogue text living in plain
+                              lines_file references, not YAML strings (see
+                              docs/05-cast-yaml.md on why). content/tea_for_three
+                              uses this instead of a cast.py.
+                              Any character entity neither mechanism covers --
+                              and any story with neither file -- gets a
+                              generic CharacterAgent that just performs
+                              whatever a beat's goal literally specifies
+                              (ION-Act's "stage manager" escape hatch, doc 1
+                              Sec. 3.1.3). A "narrator" agent always exists.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+from typing import Any, Callable
+
+import yaml
+
+from ion_act.agents import Cast, CharacterAgent
+from ion_act.beats import Beat, BeatGoal, BeatSequencer, StoryArc
+from ion_act.discourse import ActSpec, KeywordDiscourseParser
+from ion_act.variant_rules import VariantGroup, load_lines_file, make_variant_reactive_rule
+from ion_act.memory import omniscient_sensor
+from ion_act.story import Story
+from ion_act.template_narrator import TemplateNarrator
+from ion_act.world import WorldState, load_entities
+
+
+def _build_precondition_env(world: WorldState) -> dict[str, Any]:
+    def story(name: str, default: float = 0.0) -> float:
+        return world.story.get(name, default)
+
+    def at(entity_id: str, location: str) -> bool:
+        entity = world.entities.get(entity_id)
+        return entity is not None and entity.location == location
+
+    def prop(entity_id: str, name: str, default: Any = None) -> Any:
+        entity = world.entities.get(entity_id)
+        return entity.get(name, default) if entity is not None else default
+
+    def did(verb: str, **filters: Any) -> bool:
+        return world.has_event("domain_action", verb=verb, **filters)
+
+    def used(beat_id: str) -> bool:
+        return beat_id in world.beats_used
+
+    def times(beat_id: str) -> int:
+        """Tier 1: how many times has this beat fired, total (not just
+        "has it ever fired," which `used()` already answers)."""
+        return world.beat_history.count(beat_id)
+
+    def remembers(agent_id: str, verb: str, **filters: Any) -> int:
+        """Tier 2: how many times has `agent_id` personally witnessed a
+        domain action with this verb (+ optional payload filters) --
+        reaches into a specific agent's own AgentMemory, mirroring
+        Facade's beats matching against "any publicly registered working
+        memory," not just the shared one. 0 if the agent doesn't exist
+        (e.g. a typo in content) rather than an error."""
+        memory = world.agent_memories.get(agent_id)
+        return memory.count(verb, **filters) if memory else 0
+
+    return {
+        "__builtins__": {},
+        "story": story,
+        "at": at,
+        "prop": prop,
+        "did": did,
+        "used": used,
+        "times": times,
+        "remembers": remembers,
+        "beats_played": world.beat_count,
+        "always": True,
+    }
+
+
+def _compile_precondition(expr: str) -> Callable[[WorldState], bool]:
+    """Compiles a beats.yaml precondition string into a callable.
+
+    `eval` runs with no builtins, against the fixed, read-only helper
+    namespace above -- content authors write small boolean expressions
+    (e.g. "at('detective','study') and story('clue_ledger') < 1"), never
+    arbitrary code. This is content authored by the developer, not
+    untrusted player input; it plays the same role Jess rules played in
+    ION-Act (doc 1 Sec. 2.4.1's argument for keeping narrative knowledge
+    in a simple, rule-based form) and Facade's WME tests played in beats.
+    """
+    code = compile(expr, f"<precondition: {expr}>", "eval")
+
+    def test(world: WorldState) -> bool:
+        return bool(eval(code, _build_precondition_env(world)))  # noqa: S307 - see docstring
+
+    return test
+
+
+def _load_beats(path: Path) -> tuple[list[Beat], list[StoryArc]]:
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+
+    arcs = [
+        StoryArc(
+            name=a["name"],
+            initial=a["initial"],
+            avg_target=a["avg_target"],
+            beat_max=a["beat_max"],
+        )
+        for a in data.get("story_arcs", [])
+    ]
+
+    beats: list[Beat] = []
+    for raw in data.get("beats", []):
+        goals = [
+            BeatGoal(kind=g["kind"], actor=g.get("actor"), action=dict(g.get("action", {})))
+            for g in raw.get("goals", [])
+        ]
+
+        on_succeed = None
+        ending = raw.get("ends_story")
+        if ending:
+            def _end(world: WorldState, ending: str = ending) -> None:
+                world.end_story(ending)
+
+            on_succeed = _end
+
+        beats.append(
+            Beat(
+                id=raw["id"],
+                precondition=_compile_precondition(raw["precondition"]),
+                effects=dict(raw.get("effects", {})),
+                priority=float(raw.get("priority", 0.0)),
+                weight=float(raw.get("weight", 1.0)),
+                goals=goals,
+                location=raw.get("location"),
+                must_follow=raw.get("must_follow"),
+                must_follow_location=raw.get("must_follow_location"),
+                repeatable=bool(raw.get("repeatable", False)),
+                on_succeed=on_succeed,
+            )
+        )
+
+    return beats, arcs
+
+
+def _load_view_actions(path: Path) -> tuple[dict[str, str], dict[str, str], str]:
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    templates = dict(data.get("templates", {}))
+    location_descriptions = dict(data.get("location_descriptions", {}))
+    intro = str(data.get("intro", "")).strip()
+    return templates, location_descriptions, intro
+
+
+def _load_discourse(content_dir: Path) -> tuple[KeywordDiscourseParser, dict[str, ActSpec]]:
+    """Loads a story's own vocabulary from its required discourse.yaml:
+
+        verbs:
+          - {phrase: "offer", kind: offer}
+          - {phrase: "haggle", kind: haggle}
+        acts:
+          offer: {domain_verb: Offer, arg: topic}
+          haggle: {domain_verb: Haggle}
+          go: {special: move}
+
+    There is no implicit fallback here -- every story defines its own
+    vocabulary explicitly, including Tea for Three
+    (content/tea_for_three/discourse.yaml). This is deliberate: the engine
+    itself must not be coupled to any one story's verbs (see
+    ion_act/discourse.py's module docstring for the internal-only
+    placeholder used solely by hand-built, non-loaded Story objects).
+    """
+    path = content_dir / "discourse.yaml"
+    if not path.exists():
+        raise FileNotFoundError(
+            f"{content_dir} is missing discourse.yaml -- every story must define its "
+            "own vocabulary (a `verbs` list and an `acts` map). See "
+            "content/tea_for_three/discourse.yaml or content/the_handshake/discourse.yaml "
+            "for examples."
+        )
+
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    verbs = {v["phrase"]: v["kind"] for v in data.get("verbs", [])}
+    act_table = {
+        kind: ActSpec(
+            domain_verb=spec.get("domain_verb"),
+            arg=spec.get("arg"),
+            special=spec.get("special"),
+        )
+        for kind, spec in data.get("acts", {}).items()
+    }
+    return KeywordDiscourseParser(verbs), act_table
+
+
+def _load_cast_yaml(content_dir: Path) -> Cast | None:
+    """Loads content/<story>/cast.yaml if present: a purely declarative
+    alternative to cast.py for the common "conditioned, non-repeating
+    dialogue pool" pattern (ion_act/variant_rules.py, docs/05-cast-yaml.md).
+    Anything that pattern can't express still needs cast.py, which takes
+    priority over this if a story has both (see _load_cast below).
+
+    Format:
+        <entity_id>:
+          - goal_kind: <str>
+            verb: <str, default "Say">
+            variants:
+              - condition: "<precondition expression, see _compile_precondition>"
+                mood: <str, a free-form tag -- not a special engine concept,
+                       just what memory.count() groups repeats by>
+                lines_file: <path relative to content_dir>
+    """
+    path = content_dir / "cast.yaml"
+    if not path.exists():
+        return None
+
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    cast = Cast()
+    for entity_id, rules in data.items():
+        reactive_rules = []
+        for rule in rules:
+            groups = [
+                VariantGroup(
+                    condition=_compile_precondition(variant["condition"]),
+                    mood=variant.get("mood", ""),
+                    lines=load_lines_file(content_dir / variant["lines_file"]),
+                )
+                for variant in rule["variants"]
+            ]
+            reactive_rules.append(
+                make_variant_reactive_rule(
+                    entity_id=entity_id,
+                    goal_kind=rule["goal_kind"],
+                    verb=rule.get("verb", "Say"),
+                    groups=groups,
+                )
+            )
+        cast.add(CharacterAgent(entity_id, rules=reactive_rules))
+    return cast
+
+
+def _load_cast(content_dir: Path, world: WorldState, player_id: str) -> Cast:
+    """Three tiers, most to least specific: an optional cast.py's
+    `build_cast(world, player_id) -> Cast` (full Python, for anything the
+    declarative pattern below can't express, docs/05-cast-yaml.md); an
+    optional cast.yaml (ion_act/variant_rules.py's "conditioned dialogue
+    pool" pattern, no Python needed); or nothing, in which case every
+    character gets a fully generic agent. Any character entity neither
+    mechanism covers, and the "narrator" pseudo-character, are filled in
+    generically regardless."""
+    cast_path = content_dir / "cast.py"
+    if cast_path.exists():
+        spec = importlib.util.spec_from_file_location(
+            f"ion_act_content_cast__{content_dir.name}", cast_path
+        )
+        module = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(module)
+        cast = module.build_cast(world, player_id)
+    else:
+        cast = _load_cast_yaml(content_dir) or Cast()
+
+    for entity in world.entities.values():
+        if entity.type == "character" and entity.id != player_id and entity.id not in cast.agents:
+            cast.add(CharacterAgent(entity.id))
+    if "narrator" not in cast.agents:
+        # "narrator" is an authorial/stage-manager construct, not an
+        # embodied character with a physical location -- it perceives
+        # everything (docs/03-memory-model.md), unlike the default
+        # same-location sensor every other CharacterAgent gets.
+        cast.add(CharacterAgent("narrator", sensor=omniscient_sensor()))
+
+    return cast
+
+
+def load_story(content_dir: str | Path, player_id: str | None = None, max_turns: int = 40) -> Story:
+    """Loads a complete Story from `content_dir`. `player_id` overrides
+    entities.yaml's `player:` key if given; if neither is present, falls
+    back to the literal id "player"."""
+    content_dir = Path(content_dir)
+
+    world = load_entities(content_dir / "entities.yaml")
+    resolved_player_id = player_id or world.player_id or "player"
+
+    beats, arcs = _load_beats(content_dir / "beats.yaml")
+    templates, location_descriptions, intro = _load_view_actions(content_dir / "view_actions.yaml")
+    discourse_parser, act_table = _load_discourse(content_dir)
+    cast = _load_cast(content_dir, world, resolved_player_id)
+    # Register each agent's own AgentMemory (tier 2) onto the world (a
+    # shared reference, not a copy) so beat preconditions can query it via
+    # remembers(agent_id, ...) -- see _build_precondition_env above.
+    for agent in cast.agents.values():
+        world.agent_memories[agent.entity_id] = agent.memory
+
+    sequencer = BeatSequencer(beats, arcs=arcs)
+    narrator = TemplateNarrator(templates)
+
+    return Story(
+        world=world,
+        sequencer=sequencer,
+        cast=cast,
+        narrator=narrator,
+        location_descriptions=location_descriptions,
+        intro=intro,
+        player_id=resolved_player_id,
+        max_turns=max_turns,
+        discourse_parser=discourse_parser,
+        act_table=act_table,
+    )

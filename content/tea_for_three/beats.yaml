@@ -1,0 +1,159 @@
+# Tea for Three -- the plot, as beats. See docs/02-implementation-plan.md
+# Sec. 7.4 for the design table this implements (priorities/weights below
+# were tuned slightly from that first pass during Phase 4 playtesting, per
+# Sec. 7.4's own note that this would happen).
+#
+# `precondition` is a small boolean expression evaluated against a fixed,
+# read-only helper namespace (see ion_act/content.py:_build_precondition_env):
+#   story(name)              -- current value of a story value
+#   at(entity, location)     -- is `entity` currently at `location`
+#   prop(entity, name)       -- an entity property
+#   did(verb, **kwargs)      -- did a domain action with this verb (+ args) happen this turn
+#   used(beat_id)            -- has this beat already fired
+#   beats_played, always     -- bare values
+#
+# Priority tiers (see Sec. 7.4/7.5): 1000 = story-opening/resolution beats,
+# 500 = direct reactions to a specific player action this turn, 100 = an
+# environmental nudge, 0 = default/ambient beats.
+
+story_arcs:
+  - name: tension
+    initial: 0
+    avg_target: 10
+    beat_max: 12
+
+beats:
+  - id: b_collapse
+    precondition: "always"
+    priority: 1000
+    effects: {tension: 3}
+    location: drawing_room
+    goals:
+      - kind: collapse
+        actor: narrator
+        action: {verb: Collapse}
+
+  - id: b_arrive_drawing_room
+    precondition: "at('detective', 'garden')"
+    priority: 100
+    repeatable: true
+    goals:
+      - kind: nudge
+        actor: narrator
+        action: {verb: Nudge}
+
+  - id: b_whitfield_deflects
+    precondition: "at('detective', 'drawing_room') and story('suspicion_whitfield') < 2"
+    priority: 0
+    weight: 1.0
+    repeatable: true
+    effects: {suspicion_whitfield: 1}
+    location: drawing_room
+    goals:
+      - kind: deflect
+        actor: colonel_whitfield
+
+  - id: b_delacroix_deflects
+    precondition: "at('detective', 'drawing_room') and story('suspicion_delacroix') < 2"
+    priority: 0
+    weight: 1.0
+    repeatable: true
+    effects: {suspicion_delacroix: 1}
+    location: drawing_room
+    goals:
+      - kind: deflect
+        actor: miss_delacroix
+
+  - id: b_examine_sugar_bowl
+    precondition: "did('Examine', object='sugar_bowl') and at('detective', 'drawing_room')"
+    priority: 500
+    effects: {tension: 1, clue_sugar_bowl: 1}
+    location: drawing_room
+    goals:
+      - kind: reveal
+        actor: narrator
+        action: {verb: RevealSugarBowl}
+
+  - id: b_find_ledger
+    precondition: "at('detective', 'study') and story('clue_ledger') < 1"
+    priority: 0
+    effects: {clue_ledger: 1}
+    location: study
+    goals:
+      - kind: reveal
+        actor: narrator
+        action: {verb: RevealLedger}
+
+  - id: b_find_letter
+    precondition: "at('detective', 'study') and story('clue_letter') < 1"
+    priority: 0
+    effects: {clue_letter: 1}
+    location: study
+    goals:
+      - kind: reveal
+        actor: narrator
+        action: {verb: RevealLetter}
+
+  - id: b_whitfield_confronted
+    precondition: "did('Accuse', target='colonel_whitfield') and story('clue_ledger') >= 1"
+    priority: 500
+    effects: {suspicion_whitfield: 2}
+    location: drawing_room
+    goals:
+      - kind: confront
+        actor: narrator
+        action: {verb: ConfrontWhitfield}
+
+  - id: b_delacroix_confronted
+    precondition: >-
+      did('Accuse', target='miss_delacroix') and story('clue_letter') >= 1
+      and story('clue_sugar_bowl') >= 1
+    priority: 500
+    effects: {suspicion_delacroix: 3}
+    location: drawing_room
+    goals:
+      - kind: confront
+        actor: narrator
+        action: {verb: ConfrontDelacroix}
+
+  - id: b_delacroix_confesses
+    # >= 3, not >= 4: a correct, evidence-backed accusation (confronted's
+    # own +3 effect) must be sufficient on its own to solve the case,
+    # regardless of whether b_delacroix_deflects happened to win its
+    # weighted draw against b_whitfield_deflects earlier in the story --
+    # a real playtesting find, see docs/02-implementation-plan.md Sec. 7.4
+    # note on this table being revised during Phase 4.
+    precondition: "story('suspicion_delacroix') >= 3"
+    priority: 1000
+    must_follow: b_delacroix_confronted
+    effects: {tension: -3}
+    ends_story: solved
+    goals:
+      - kind: resolve
+        actor: narrator
+        action: {verb: Confess}
+
+  - id: b_wrongful_accusation
+    precondition: >-
+      (did('Accuse', target='colonel_whitfield') and story('clue_ledger') < 1)
+      or (did('Accuse', target='miss_delacroix') and not (story('clue_letter') >= 1 and story('clue_sugar_bowl') >= 1))
+    priority: 500
+    # A generic reaction, not a one-time plot beat -- like Facade's
+    # deflection reactions (doc 1 Sec. 2.5), it must be able to fire again
+    # for a *different* premature accusation later in the same playthrough.
+    repeatable: true
+    effects: {tension: 1}
+    goals:
+      - kind: react
+        actor: narrator
+        action: {verb: AccuseWrongfully}
+
+  - id: b_timeout_unresolved
+    precondition: "beats_played >= 14"
+    priority: 1000
+    effects: {tension: 2}
+    ends_story: unresolved
+    goals:
+      - kind: resolve
+        actor: narrator
+        action: {verb: Timeout}

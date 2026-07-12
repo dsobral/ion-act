@@ -1,0 +1,30 @@
+# Tea for Three's own vocabulary. This used to be implicit -- baked into
+# ion_act/discourse.py as the engine-wide fallback whenever a story
+# omitted this file. It's explicit now, exactly like
+# content/the_handshake/discourse.yaml, so the engine has no built-in
+# bias toward any one story's verbs. Content and behavior are unchanged
+# from before; only where the vocabulary lives has moved.
+
+verbs:
+  - {phrase: "accuse", kind: accuse}
+  - {phrase: "deny", kind: deny}
+  - {phrase: "ask about", kind: ask_about}
+  - {phrase: "ask", kind: ask_about}
+  - {phrase: "examine", kind: examine}
+  - {phrase: "inspect", kind: examine}
+  - {phrase: "look at", kind: examine}
+  - {phrase: "look", kind: examine}
+  - {phrase: "go to", kind: go}
+  - {phrase: "move to", kind: go}
+  - {phrase: "go", kind: go}
+  - {phrase: "comfort", kind: comfort}
+  - {phrase: "leave", kind: leave}
+
+acts:
+  accuse: {domain_verb: Accuse, arg: target}
+  deny: {domain_verb: Deny}
+  ask_about: {domain_verb: AskAbout, arg: topic}
+  examine: {domain_verb: Examine, arg: object}
+  go: {special: move}
+  comfort: {domain_verb: Comfort, arg: target}
+  leave: {domain_verb: Leave}

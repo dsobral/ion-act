@@ -1,0 +1,4 @@
+# Optional -- only needed if you run with --llm (docs/04-llm-plugin.md).
+# The core engine and both example stories work with zero extra installs;
+# this is not part of requirements.txt on purpose.
+openai>=1.0

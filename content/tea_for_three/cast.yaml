@@ -1,0 +1,33 @@
+# Tea for Three's cast, as data (docs/05-cast-yaml.md). The "conditioned,
+# non-repeating dialogue pool" pattern (ion_act/variant_rules.py) covers
+# everything this story's custom character behavior actually needs --
+# no cast.py required. `mood` is a free-form tag, not a special engine
+# concept: it's just what memory.count() groups repeats by, and it's
+# also passed through in the emitted event's payload.
+#
+# The dialogue text itself deliberately isn't here -- see lines/*.txt.
+# Quoted, apostrophe-heavy dialogue is exactly the kind of content that's
+# painful and fragile to hand-write as YAML string values (nested `'`/`"`
+# escaping); plain text files sidestep that entirely.
+
+colonel_whitfield:
+  - goal_kind: deflect
+    verb: Say
+    variants:
+      - condition: "story('suspicion_whitfield') < 1"
+        mood: calm
+        lines_file: lines/colonel_whitfield_calm.txt
+      - condition: "story('suspicion_whitfield') >= 1"
+        mood: irritated
+        lines_file: lines/colonel_whitfield_irritated.txt
+
+miss_delacroix:
+  - goal_kind: deflect
+    verb: Say
+    variants:
+      - condition: "story('suspicion_delacroix') < 1"
+        mood: calm
+        lines_file: lines/miss_delacroix_calm.txt
+      - condition: "story('suspicion_delacroix') >= 1"
+        mood: irritated
+        lines_file: lines/miss_delacroix_irritated.txt
