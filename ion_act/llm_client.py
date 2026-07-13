@@ -47,6 +47,13 @@ class LLMConfig:
     always_classify: bool = False  # if True, LLMDiscourseParser asks the LLM first instead of
     # only escalating to it after the deterministic keyword parser misses -- worth enabling once
     # the model is reliable enough that the extra round-trip isn't the bottleneck.
+    suppress_thinking: bool = False  # some local "reasoning" models (e.g. Qwen3-style) spend their
+    # entire max_tokens budget on a hidden <think> block and never reach visible content, even
+    # with max_response_tokens raised substantially. No standard API param disables this reliably
+    # across servers; the one workaround that reliably works on llama.cpp-based servers (LM
+    # Studio, etc.) is seeding a fake, already-closed assistant turn (see chat()) so the server
+    # continues straight into content instead of opening a new <think> block. Off by default: it
+    # relies on that continuation quirk and could confuse a model/server that doesn't have it.
 
     @classmethod
     def from_env(cls, prefix: str = "ION_ACT_LLM_") -> "LLMConfig | None":
@@ -72,6 +79,7 @@ class LLMConfig:
             max_chars=int(os.environ.get(f"{prefix}MAX_CHARS", "400")),
             confidence_threshold=float(os.environ.get(f"{prefix}CONFIDENCE_THRESHOLD", "0.5")),
             always_classify=_parse_bool(os.environ.get(f"{prefix}ALWAYS_CLASSIFY", "false")),
+            suppress_thinking=_parse_bool(os.environ.get(f"{prefix}SUPPRESS_THINKING", "false")),
         )
 
 
@@ -111,6 +119,14 @@ def chat(
         )
         return None
 
+    if config.suppress_thinking:
+        # Seed a fake, already-closed assistant turn -- llama.cpp-based
+        # servers (LM Studio, etc.) treat a trailing assistant message as
+        # something to continue from, so the model picks up straight in
+        # content instead of opening a fresh <think> block. Doesn't mutate
+        # the caller's list.
+        messages = [*messages, {"role": "assistant", "content": "<think>\n\n</think>\n\n"}]
+
     try:
         client = OpenAI(base_url=config.base_url, api_key=config.api_key, timeout=config.timeout)
         kwargs: dict[str, Any] = {
@@ -122,8 +138,21 @@ def chat(
         if json_mode:
             kwargs["response_format"] = {"type": "json_object"}
         response = client.chat.completions.create(**kwargs)
-        text = response.choices[0].message.content
-        return text if text else None
-    except Exception as exc:  # deliberately broad -- see docstring, must never raise
-        print(f"ion_act: LLM request to {config.base_url} failed ({exc}); falling back.", file=sys.stderr)
-        return None
+    except Exception as exc:
+        if not json_mode:
+            print(f"ion_act: LLM request to {config.base_url} failed ({exc}); falling back.", file=sys.stderr)
+            return None
+        # Some OpenAI-compatible servers (e.g. LM Studio's llama.cpp backend)
+        # reject `response_format: json_object` outright rather than ignoring
+        # it. Callers already parse the raw text as JSON defensively (see
+        # llm_discourse.py::_parse_response), so the field was only ever a
+        # hint -- retry once without it before giving up.
+        kwargs.pop("response_format", None)
+        try:
+            response = client.chat.completions.create(**kwargs)
+        except Exception as exc2:
+            print(f"ion_act: LLM request to {config.base_url} failed ({exc2}); falling back.", file=sys.stderr)
+            return None
+
+    text = response.choices[0].message.content
+    return text if text else None

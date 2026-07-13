@@ -63,15 +63,17 @@ Files use `$name`-style placeholders (Python's `string.Template`, **not** `str.f
 
 Prompts are loaded once, by `main.py::_enable_llm`, from the same `--content` directory as everything else — not by `content.load_story()` (kept LLM-agnostic throughout, §6) and not baked into `llm_narrator.py`/`llm_discourse.py` (so editing voice/tone never means touching engine code).
 
-## 4. `LLMNarrator`: history-aware surface text, budgeted by config
+## 4. `LLMNarrator`: character dialogue, not scene narration
 
 Implements the existing `Narrator` protocol (`realize(event, world) -> str | None`), unchanged from when it was first designed as an interface. Constructed with `(config, fallback, prompts=None, max_words=None, max_chars=None)` — `fallback` is normally the story's own already-loaded `TemplateNarrator`; `max_words`/`max_chars` default to `config`'s values but can be overridden per-instance if needed.
 
-The key architectural point: it reads the **acting character's own tier-2 `AgentMemory`** (`world.agent_memories.get(event.entity_id)`, `docs/03-memory-model.md`), not the full omniscient `world.events`. This is correct on two levels at once — it's the epistemically right scope (a character shouldn't "remember," for prompting purposes, things it never witnessed), and it's naturally small.
+**The LLM is only ever invoked for `Say` events** — `realize()` checks `event.payload.get("verb") != "Say"` and delegates straight to `fallback.realize(...)` for anything else, no LLM call at all. This was a deliberate narrowing from the plugin's first design, which called the LLM for every `domain_action` (scene description, clue reveals, plot resolution, rejections, actual dialogue, alike). The reasoning: "novel but believable" is exactly the right creative task for a character's own line, and exactly the wrong one for e.g. a clue reveal, whose text carries specific plot facts (`"...irregular withdrawals..."`) that a free improvisation could blur or drift — no upside, real downside. Narration-of-events stays on the deterministic template unconditionally; only actual character speech goes through the model.
 
-History selection (`_recent_history_lines`) walks the agent's memory most-recent-first, stopping at **whichever limit is hit first**: `max_history_events` (a hard count cap) or a token budget (`context_window - max_response_tokens - a fixed 300-token overhead`). The count cap is deliberate, not just a token-budget backstop: a small model doesn't get better at avoiding repetition by being given 20 prior lines instead of 6. Turn `max_history_events` and `context_window` up together for a bigger model and both limits genuinely relax (`tests/test_llm_narrator.py` exercises both caps independently).
+For a `Say` event, the system prompt is framed as **roleplay, not narration** — `"You are roleplaying as {character name}. "` is prepended to the story's tone guide (`prompts.narrator`, §3), with the character's own persona (`prompts.characters[entity_id]`, if one exists) layered on after. The user message states the situation (`mood`, and — since `variant_rules.py::make_variant_reactive_rule` now emits it — `goal`, the triggering reactive rule's `goal_kind`, e.g. `deflect`, giving the model the *why* behind the line, not just its emotional coloring), shows the deterministic pool's own pre-chosen line explicitly labeled `"Sample line for tone reference only, do not repeat it"` (unmarked, models tended to just echo it back), and instructs the model to speak a fresh line.
 
-The system prompt (`prompts.narrator`, §3) gets the character's own persona (`prompts.characters[entity_id]`, if one exists) appended when narrating that character specifically. Response post-processing (`_clean`) doesn't trust the model to have followed the length instruction: strips a layer of quotes if present, hard-truncates to `max_chars` regardless. Any failure at any step — no reachable server, empty response, an exception — falls back to `self.fallback.realize(event, world)`.
+It reads the **acting character's own tier-2 `AgentMemory`** (`world.agent_memories.get(event.entity_id)`, `docs/03-memory-model.md`), not the full omniscient `world.events` — the epistemically right scope (a character shouldn't "remember," for prompting purposes, things it never witnessed), and naturally small besides. History selection (`_recent_history_lines`) walks the agent's memory most-recent-first, stopping at **whichever limit is hit first**: `max_history_events` (a hard count cap) or a token budget (`context_window - max_response_tokens - a fixed 300-token overhead`). The count cap is deliberate, not just a token-budget backstop: a small model doesn't get better at avoiding repetition by being given 20 prior lines instead of 6. Turn `max_history_events` and `context_window` up together for a bigger model and both limits genuinely relax (`tests/test_llm_narrator.py` exercises both caps independently).
+
+Response post-processing (`_clean`) doesn't trust the model to have followed the length instruction: strips a layer of quotes if present, hard-truncates to `max_chars` regardless. Any failure at any step — no reachable server, empty response, an exception — falls back to `self.fallback.realize(event, world)`.
 
 ## 5. `LLMDiscourseParser`: escalating by default, invertible
 
@@ -83,7 +85,7 @@ Either way, the request asks for structured JSON (`json_mode=True`) with `"none"
 
 ## 6. Construction-time targets, not a Protocol change
 
-The `DiscourseParser` protocol is `parse(self, text: str) -> DiscourseAct | None` — it was never given access to `WorldState`. Rather than widen that Protocol, `LLMDiscourseParser` takes `valid_targets` as a constructor argument, snapshotted once when `--llm` wires it up (`main.py::_enable_llm`), the same way `valid_kinds` already works from `story.act_table`. Entity/location *identities* don't change mid-story, so a one-time snapshot is sufficient.
+The `DiscourseParser` protocol is still `parse(self, text: str) -> DiscourseAct | None` — `KeywordDiscourseParser` never needed `WorldState`, so the Protocol itself wasn't widened. Instead, `LLMDiscourseParser` optionally takes `world`/`player_id`/`location_graph`/`all_locations` at construction (`main.py::_enable_llm` always supplies them) and holds a **live reference** to `world` — the same mutable object the rest of the engine mutates turn by turn, not a snapshot. `valid_kinds` (from `story.act_table`) is still a one-time snapshot, since a story's *vocabulary* genuinely doesn't change mid-story; but `valid_targets` (a plain list) is now only a backward-compatible fallback for construction without `world`. The real per-turn vocabulary — which locations are reachable *right now*, which entities are *at the player's current location* right now — is recomputed fresh on every call by `_current_targets()`, reading straight off the live `world` reference. See `docs/07-action-legality.md` §5 for why this matters (a static, story-wide list let a story like Tea for Three offer the study as a `go` target even from the garden, where it was never actually reachable in one step) and how it composes with `location_graph`'s gated exits.
 
 ## 7. Wiring: a runtime decorator, not story content
 
@@ -94,8 +96,12 @@ prompts = load_prompts(content_dir)
 story.narrator = LLMNarrator(config, fallback=story.narrator, prompts=prompts)
 story.discourse_parser = LLMDiscourseParser(config, fallback=story.discourse_parser,
                                              valid_kinds=list(story.act_table),
-                                             valid_targets=list(story.world.entities),
-                                             prompts=prompts)
+                                             valid_targets=sorted(set(story.world.entities)
+                                                                   | set(story.location_descriptions)),
+                                             prompts=prompts,
+                                             world=story.world, player_id=story.player_id,
+                                             location_graph=story.location_graph,
+                                             all_locations=story.location_descriptions.keys())
 ```
 
 This keeps `content.py` completely unaware LLM mode exists. Both example stories work with `--llm` unmodified. If `--llm` is passed but `ION_ACT_LLM_BASE_URL`/`ION_ACT_LLM_MODEL` aren't set, `main.py` prints one clear line to stderr and continues in template/keyword mode.
@@ -129,7 +135,17 @@ Bumping `CONTEXT_WINDOW`/`MAX_HISTORY_EVENTS` genuinely changes what `LLMNarrato
 
 What does **not** scale with model size, on purpose: `LLMDiscourseParser`'s classification `temperature` (always `0.0` — low temperature is correct for classification at any model size) and the `json_mode=True` request shape itself. And what's still a real limitation, not a knob: the prompt *text* in `prompts/*.md` is static content — a more capable model doesn't automatically get a more ambitious ask (e.g. multiple phrasing options, tone metadata); that requires actually writing a richer prompt file, which is exactly why §3 made prompts editable content instead of leaving them as fixed Python strings.
 
-## 9. Using it
+## 9. Reasoning models and `SUPPRESS_THINKING`
+
+Discovered against a real local server, not hypothesized: some local models sold as small/local-friendly (e.g. `qwen3.5-9b`, and a similarly-behaved `ornith-1.0-9b`) are "reasoning" models that emit a hidden `reasoning_content` block before ever writing to the visible `content` field the rest of this plugin reads. Against a small `max_response_tokens` budget (the default 200, sized for narration-length output, not model reasoning), the model spends the *entire* budget thinking and `content` comes back empty — `chat()` correctly treats that as failure and falls back to the deterministic default, so nothing crashes, but the LLM is never actually contributing anything. Naively raising `MAX_RESPONSE_TOKENS` doesn't reliably fix it either — these models can reason for well over 1000 tokens before writing a single word of the actual answer, at real latency cost.
+
+No standard API parameter reliably disables this across servers. Tried and confirmed **not** to work against both models above, on this LM Studio server: `extra_body={"chat_template_kwargs": {"enable_thinking": False}}`, a top-level `enable_thinking` field, OpenAI-style `reasoning_effort`/`reasoning` fields, and the inline `/no_think` suffix convention some Qwen documentation mentions.
+
+What **does** work, confirmed live: seeding a fake, already-closed assistant turn — appending `{"role": "assistant", "content": "<think>\n\n</think>\n\n"}` after the real messages — makes llama.cpp-based servers (LM Studio's backend, at least) treat it as a partial completion to continue from, so the model writes straight into content instead of opening a new thinking block. `chat()` does this automatically when `config.suppress_thinking` is `True` (env: `ION_ACT_LLM_SUPPRESS_THINKING=true`), for every request that config is used on (both `LLMNarrator` and `LLMDiscourseParser`).
+
+Off by default, deliberately: this leans on a continuation quirk specific to llama.cpp-family servers. A server or model that doesn't share that behavior might not honor it (harmless — it'd just keep reasoning as before) or, less predictably, could echo the priming text back or otherwise misbehave. Turn it on specifically when a loaded model is a reasoning model and responses are coming back as unexplained silent fallback to template text.
+
+## 10. Using it
 
 ```
 pip install -r requirements-llm.txt
@@ -152,9 +168,9 @@ ION_ACT_LLM_CONTEXT_WINDOW=128000 ION_ACT_LLM_ALWAYS_CLASSIFY=true \
 python main.py --content content/tea_for_three --llm
 ```
 
-## 10. What this doesn't do (yet)
+## 11. What this doesn't do (yet)
 
-- No live test against a real Ollama/LM Studio/cloud instance was run while building this (none was available this session) — verification is mocked at the `llm_client.chat` boundary throughout. The client is designed so pointing it at a real server is the only step needed to try it live.
+- Automated tests are still mocked at the `llm_client.chat` boundary throughout (no real server in CI). It has since been run live against a real LM Studio server (§9's findings came from that), which is what surfaced the `response_format`/reasoning-model issues §9 and the `chat()` retry logic address — but that verification is manual, not part of the automated suite.
 - No streaming.
 - `content/tea_for_three/cast.py`'s reactive rules still emit literal text (`Say`/`text=...`), not abstract intent, for Whitfield/Delacroix's *deterministic* deflect variety. `LLMNarrator` and the character persona files (§3) work fine against that today — it just narrates the `Say` event, and the persona layers on top regardless — but the fuller "agents emit intent, the narrator decides wording" architecture discussed earlier remains a separate, optional future change.
 - Prompt files are per-story, not per-model — there's no mechanism yet for "use this narrator.md with a small model and a different, more ambitious one with a large model." Right now one story has one set of prompt files regardless of which model is configured.

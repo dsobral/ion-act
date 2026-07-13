@@ -21,10 +21,10 @@ verbs:
   - {phrase: "leave", kind: leave}
 
 acts:
-  accuse: {domain_verb: Accuse, arg: target}
+  accuse: {domain_verb: Accuse, arg: target, target_kind: entity}
   deny: {domain_verb: Deny}
   ask_about: {domain_verb: AskAbout, arg: topic}
-  examine: {domain_verb: Examine, arg: object}
+  examine: {domain_verb: Examine, arg: object, target_kind: entity}
   go: {special: move}
-  comfort: {domain_verb: Comfort, arg: target}
+  comfort: {domain_verb: Comfort, arg: target, target_kind: entity}
   leave: {domain_verb: Leave}

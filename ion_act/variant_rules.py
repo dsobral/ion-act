@@ -76,7 +76,11 @@ def make_variant_reactive_rule(
             if not group.condition(world):
                 continue
             index = memory.count(verb, mood=group.mood) % len(group.lines)
-            world.domain_action(verb, entity_id, text=group.lines[index], mood=group.mood)
+            # `goal_kind` (e.g. "deflect") rides along as `goal` in the
+            # payload -- the *why* behind this line, not just its mood.
+            # LLMNarrator surfaces it as situational context for
+            # character-dialogue generation (docs/04-llm-plugin.md).
+            world.domain_action(verb, entity_id, text=group.lines[index], mood=group.mood, goal=goal_kind)
             return
 
     return ReactiveRule(goal_kind=goal_kind, action=action, precondition=precondition)

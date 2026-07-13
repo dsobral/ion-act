@@ -148,6 +148,30 @@ beats:
         actor: narrator
         action: {verb: AccuseWrongfully}
 
+  - id: b_blocked_move
+    # Reacts to a recognized-but-illegal `go` (docs/07-action-legality.md):
+    # a real location that isn't reachable from here, or a gated exit that
+    # isn't currently open. A generic reaction, not a one-time plot beat --
+    # same repeatable-reaction shape as b_wrongful_accusation above.
+    precondition: "did('BlockedMove')"
+    priority: 500
+    repeatable: true
+    goals:
+      - kind: react
+        actor: narrator
+        action: {verb: BlockedMove}
+
+  - id: b_not_visible
+    # Reacts to examining/accusing/comforting a target that either doesn't
+    # exist or isn't at the player's own location right now.
+    precondition: "did('NotVisible')"
+    priority: 500
+    repeatable: true
+    goals:
+      - kind: react
+        actor: narrator
+        action: {verb: NotVisible}
+
   - id: b_timeout_unresolved
     precondition: "beats_played >= 14"
     priority: 1000

@@ -14,6 +14,10 @@ env/
 .DS_Store
 Thumbs.db
 
+# Local LLM server config (docs/04-llm-plugin.md) -- machine-specific,
+# never committed; .env.example documents the shape.
+.env
+
 # Mateas & Stern's own copyrighted academic papers (GDC 2003 paper,
 # CMU-CS-02-206 PhD thesis) -- referenced and extensively quoted in
 # docs/01-beat-concept-and-literature.md, but not redistributed here.

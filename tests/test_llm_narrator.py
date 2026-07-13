@@ -139,6 +139,65 @@ def test_realize_falls_back_when_chat_raises():
     assert result == "fallback text"
 
 
+def test_realize_delegates_non_say_domain_actions_straight_to_fallback():
+    """The LLM is reserved for character speech (docs/04-llm-plugin.md) --
+    scene narration and clue reveals carry exact, plot-critical text a
+    free improvisation could drift or blur, so a domain_action with any
+    verb other than "Say" must skip the LLM entirely, not just fall back
+    to it on failure."""
+    world = make_world()
+    fallback = TemplateNarrator({"RevealLedger": "The ledger lies open."})
+    narrator = LLMNarrator(LLMConfig(base_url="http://x", model="m"), fallback=fallback)
+    event = Event(turn=0, kind="domain_action", entity_id="narrator", payload={"verb": "RevealLedger"})
+
+    with patch("ion_act.llm_narrator.chat") as mock_chat:
+        result = narrator.realize(event, world)
+
+    assert mock_chat.called is False
+    assert result == "The ledger lies open."
+
+
+def test_build_messages_frames_the_system_prompt_as_roleplaying_the_character():
+    world = make_world()
+    world.agent_memories["colonel_whitfield"] = AgentMemory()
+    narrator = LLMNarrator(LLMConfig(base_url="http://x", model="m"), fallback=TemplateNarrator())
+
+    messages = narrator._build_messages(say_event(0, "anything"), world)
+
+    assert "roleplaying as Colonel Whitfield" in messages[0]["content"]
+
+
+def test_build_messages_marks_the_pre_chosen_line_as_tone_reference_only():
+    """The deterministic line a reactive rule already picked (cast.yaml's
+    variant pools) must be clearly labeled as non-repeatable reference,
+    not shown as unmarked situational context -- otherwise the model
+    tends to just echo it back verbatim."""
+    world = make_world()
+    world.agent_memories["colonel_whitfield"] = AgentMemory()
+    narrator = LLMNarrator(LLMConfig(base_url="http://x", model="m"), fallback=TemplateNarrator())
+
+    messages = narrator._build_messages(say_event(0, "I've already told you where I was."), world)
+
+    user_content = messages[1]["content"]
+    assert "tone reference only" in user_content
+    assert "I've already told you where I was." in user_content
+
+
+def test_build_messages_surfaces_the_triggering_goal_kind_as_context():
+    """cast.yaml's variant rules now emit `goal` (the reactive rule's
+    goal_kind, e.g. "deflect") alongside mood -- this is the "why" behind
+    the line, not just its emotional coloring."""
+    world = make_world()
+    world.agent_memories["colonel_whitfield"] = AgentMemory()
+    narrator = LLMNarrator(LLMConfig(base_url="http://x", model="m"), fallback=TemplateNarrator())
+
+    messages = narrator._build_messages(say_event(0, "anything", mood="irritated", goal="deflect"), world)
+
+    user_content = messages[1]["content"]
+    assert "mood: irritated" in user_content
+    assert "goal: deflect" in user_content
+
+
 def test_realize_delegates_non_domain_action_events_straight_to_fallback():
     world = make_world()
     fallback = TemplateNarrator()

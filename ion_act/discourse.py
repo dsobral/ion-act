@@ -49,11 +49,19 @@ class ActSpec:
     `special` is set to a marker the engine handles directly -- currently
     only "move" (the `go` act, which moves the player entity instead of
     emitting a plain domain action).
+
+    `target_kind`, if set to "entity", means this act's target must be a
+    real entity currently at the player's own location -- enforced by
+    `main.apply_discourse_act` (docs/07-action-legality.md), not here.
+    `None` (the default) means no such check applies, which is correct
+    for acts whose target is free text rather than an entity id (e.g.
+    `ask_about`'s `topic`).
     """
 
     domain_verb: str | None = None
     arg: str | None = None
     special: str | None = None
+    target_kind: str | None = None
 
 
 # A minimal engine-internal placeholder vocabulary -- see the module

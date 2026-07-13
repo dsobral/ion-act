@@ -9,6 +9,7 @@ from a content directory's YAML files.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Callable
 
 from ion_act.agents import Cast
 from ion_act.beats import BeatSequencer
@@ -25,6 +26,13 @@ class Story:
     narrator: Narrator
     location_descriptions: dict[str, str] = field(default_factory=dict)
     intro: str = ""
+    # Optional location connectivity graph (docs/07-action-legality.md):
+    # location id -> list of (destination id, optional gate precondition).
+    # None means no graph was authored -- every known location is reachable
+    # from anywhere, the pre-existing/legacy behavior. Only content.load_story()
+    # populates this from entities.yaml's optional `locations:` key; hand-built
+    # Story objects (tests) default to None, unaffected.
+    location_graph: dict[str, list[tuple[str, Callable[[WorldState], bool] | None]]] | None = None
     # Overridden by content.load_story() from entities.yaml's `player:` key
     # (see docs update: player_id is content data, not an engine default).
     player_id: str = "player"

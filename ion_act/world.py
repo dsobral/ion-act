@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Callable
 
 import yaml
 
@@ -110,6 +110,13 @@ class WorldState:
         # key, if present -- lets content.load_story() resolve which
         # entity is the player without hardcoding a default per story.
         self.player_id: str | None = None
+        # Set by content.load_story() from entities.yaml's optional
+        # `locations:` key (docs/07-action-legality.md), mirrored here (not
+        # just on Story) the same way agent_memories is -- a shared
+        # reference, not a copy -- so beat/cast.yaml preconditions can use
+        # the reachable() helper (docs/08-formal-logic-for-beats.md §4).
+        # None means no graph was authored: full legacy connectivity.
+        self.location_graph: dict[str, list[tuple[str, Callable[["WorldState"], bool] | None]]] | None = None
 
     # -- entities ---------------------------------------------------
     def add_entity(self, entity: Entity) -> None:

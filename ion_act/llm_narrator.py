@@ -50,6 +50,17 @@ class LLMNarrator:
             # Nothing to narrate either way -- same rule as TemplateNarrator.
             return self.fallback.realize(event, world)
 
+        if event.payload.get("verb") != "Say":
+            # The LLM is reserved for actual character speech, not scene
+            # narration/clue reveals/plot resolution (Collapse, Reveal*,
+            # Confront*, Confess, Timeout, BlockedMove, NotVisible, ...).
+            # Those carry exact, plot-critical text a free improvisation
+            # could drift or blur -- a real risk with no matching upside,
+            # since "novel but believable" is exactly what's valuable for a
+            # character's own line and largely beside the point for
+            # narration of an event. See docs/04-llm-plugin.md.
+            return self.fallback.realize(event, world)
+
         try:
             messages = self._build_messages(event, world)
             raw = chat(
@@ -69,35 +80,50 @@ class LLMNarrator:
     # -- prompt assembly (pure, unit-testable without any network) --------
 
     def _build_messages(self, event: Event, world: WorldState) -> list[dict[str, str]]:
+        """Called only for `Say` events (see realize()) -- this is a
+        roleplay/dialogue-generation prompt, not a narration one. `event`'s
+        `text` payload (the line a deterministic reactive rule, e.g.
+        cast.yaml, already picked) is shown separately as tone reference
+        only, explicitly marked don't-repeat -- otherwise it reads as
+        generic situational context and the model tends to just echo it
+        back verbatim."""
         actor_name = _display_name(event.entity_id, world)
-        verb = event.payload.get("verb", "")
-        extra = {k: v for k, v in event.payload.items() if k != "verb"}
+        sample_line = event.payload.get("text")
+        extra = {k: v for k, v in event.payload.items() if k not in ("verb", "text")}
 
-        system = self.prompts.narrator.safe_substitute(max_words=self.max_words)
+        # "You are roleplaying as X" -- the goal is a sentence *from* the
+        # character, not narration *about* them (docs/04-llm-plugin.md).
+        system = f"You are roleplaying as {actor_name}. " + self.prompts.narrator.safe_substitute(
+            max_words=self.max_words
+        )
         persona = self.prompts.characters.get(event.entity_id or "")
         if persona:
             # Additive, not a replacement -- the general narrative-guide
             # prompt still applies; this layers the character's own voice
-            # on top of it (docs/04-llm-plugin.md).
+            # on top of it.
             system = f"{system}\n\n{persona}"
 
-        situation = [f"Character: {actor_name}", f"Action: {verb}"]
-        for key, value in extra.items():
+        situation = [f"Character: {actor_name}"]
+        for key, value in extra.items():  # e.g. mood, goal (the triggering reactive rule's kind)
             situation.append(f"{key}: {_display_value(value, world)}")
 
         memory = world.agent_memories.get(event.entity_id)
         history = self._recent_history_lines(memory) if memory else []
 
         user_parts = ["\n".join(situation)]
+        if sample_line:
+            user_parts.append(
+                f'Sample line for tone reference only, do not repeat it: "{sample_line}"'
+            )
         if history:
             bullets = "\n".join(f"- {line}" for line in history)
             user_parts.append(
                 f"This character has recently said/done:\n{bullets}\n"
-                "Write a new line that fits the situation and does not repeat "
+                "Speak a new line that fits the situation and does not repeat "
                 "those verbatim."
             )
         else:
-            user_parts.append("Write a line that fits the situation.")
+            user_parts.append("Speak a line that fits the situation.")
 
         return [
             {"role": "system", "content": system},

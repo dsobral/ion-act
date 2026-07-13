@@ -4,6 +4,16 @@
 
 player: detective
 
+# Location connectivity (docs/07-action-legality.md): the study is only
+# reachable via the drawing room, not directly from the garden.
+locations:
+  garden:
+    exits: [drawing_room]
+  drawing_room:
+    exits: [garden, study]
+  study:
+    exits: [drawing_room]
+
 story_values:
   tension: 0
   suspicion_whitfield: 0

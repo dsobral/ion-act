@@ -54,6 +54,43 @@ from ion_act.template_narrator import TemplateNarrator
 from ion_act.world import WorldState, load_entities
 
 
+def location_is_reachable(world: WorldState, from_location: str, to_location: str) -> bool:
+    """Multi-hop location connectivity (docs/08-formal-logic-for-beats.md
+    §4): is `to_location` reachable from `from_location` via zero or more
+    of `world.location_graph`'s exits, only following exits whose
+    `requires` gate (if any) currently holds? A plain BFS -- the one
+    concrete capability gap identified in that doc versus a full logic
+    engine (recursive/derived facts), closed here in the existing
+    mini-language rather than by adopting one.
+
+    No graph authored at all (`world.location_graph is None`) means full
+    legacy connectivity (docs/07-action-legality.md) -- every location is
+    reachable from every other, matching what apply_discourse_act already
+    assumes in that case.
+
+    Module-level (not nested in `_build_precondition_env`) specifically so
+    `tools/verify_story.py` can reuse this exact traversal for its
+    location-reachability check instead of a second implementation.
+    """
+    if world.location_graph is None:
+        return True
+    if from_location == to_location:
+        return True
+    visited = {from_location}
+    frontier = [from_location]
+    while frontier:
+        current = frontier.pop()
+        for dest, gate in world.location_graph.get(current, []):
+            if gate is not None and not gate(world):
+                continue
+            if dest == to_location:
+                return True
+            if dest not in visited:
+                visited.add(dest)
+                frontier.append(dest)
+    return False
+
+
 def _build_precondition_env(world: WorldState) -> dict[str, Any]:
     def story(name: str, default: float = 0.0) -> float:
         return world.story.get(name, default)
@@ -87,6 +124,9 @@ def _build_precondition_env(world: WorldState) -> dict[str, Any]:
         memory = world.agent_memories.get(agent_id)
         return memory.count(verb, **filters) if memory else 0
 
+    def reachable(from_location: str, to_location: str) -> bool:
+        return location_is_reachable(world, from_location, to_location)
+
     return {
         "__builtins__": {},
         "story": story,
@@ -96,6 +136,7 @@ def _build_precondition_env(world: WorldState) -> dict[str, Any]:
         "used": used,
         "times": times,
         "remembers": remembers,
+        "reachable": reachable,
         "beats_played": world.beat_count,
         "always": True,
     }
@@ -209,10 +250,54 @@ def _load_discourse(content_dir: Path) -> tuple[KeywordDiscourseParser, dict[str
             domain_verb=spec.get("domain_verb"),
             arg=spec.get("arg"),
             special=spec.get("special"),
+            target_kind=spec.get("target_kind"),
         )
         for kind, spec in data.get("acts", {}).items()
     }
     return KeywordDiscourseParser(verbs), act_table
+
+
+def _load_locations(content_dir: Path) -> dict[str, list[tuple[str, Callable[[WorldState], bool] | None]]] | None:
+    """Loads the optional `locations:` key from entities.yaml -- a location
+    connectivity graph (docs/07-action-legality.md), parsed independently
+    of `world.load_entities` (matching how `_load_beats`/`_load_discourse`
+    each do their own parse of their own file, rather than threading a
+    shared parse through world.py):
+
+        locations:
+          garden:
+            exits: [drawing_room]
+          drawing_room:
+            exits:
+              - garden
+              - {to: study, requires: "story('door_unlocked') >= 1"}
+
+    An exit is either a bare location id (always open) or a
+    `{to, requires}` mapping, where `requires` is compiled through the
+    *exact same* precondition mini-language beats.yaml/cast.yaml already
+    use -- no new grammar. Returns `None` if the key is absent entirely,
+    meaning "no graph defined" -- `main.apply_discourse_act` treats that
+    as full legacy connectivity (every known location reachable from
+    anywhere), so a story that doesn't care about spatial gating (The
+    Handshake, single-location) needs no changes at all.
+    """
+    path = content_dir / "entities.yaml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    raw = data.get("locations")
+    if raw is None:
+        return None
+
+    graph: dict[str, list[tuple[str, Callable[[WorldState], bool] | None]]] = {}
+    for location_id, spec in (raw or {}).items():
+        exits: list[tuple[str, Callable[[WorldState], bool] | None]] = []
+        for exit_spec in (spec or {}).get("exits", []):
+            if isinstance(exit_spec, str):
+                exits.append((exit_spec, None))
+            else:
+                requires = exit_spec.get("requires")
+                exits.append((exit_spec["to"], _compile_precondition(requires) if requires else None))
+        graph[location_id] = exits
+    return graph
 
 
 def _load_cast_yaml(content_dir: Path) -> Cast | None:
@@ -307,6 +392,10 @@ def load_story(content_dir: str | Path, player_id: str | None = None, max_turns:
     beats, arcs = _load_beats(content_dir / "beats.yaml")
     templates, location_descriptions, intro = _load_view_actions(content_dir / "view_actions.yaml")
     discourse_parser, act_table = _load_discourse(content_dir)
+    location_graph = _load_locations(content_dir)
+    # Mirrored onto world (not just Story) so the reachable() precondition
+    # helper below can see it -- preconditions only ever receive `world`.
+    world.location_graph = location_graph
     cast = _load_cast(content_dir, world, resolved_player_id)
     # Register each agent's own AgentMemory (tier 2) onto the world (a
     # shared reference, not a copy) so beat preconditions can query it via
@@ -328,4 +417,5 @@ def load_story(content_dir: str | Path, player_id: str | None = None, max_turns:
         max_turns=max_turns,
         discourse_parser=discourse_parser,
         act_table=act_table,
+        location_graph=location_graph,
     )

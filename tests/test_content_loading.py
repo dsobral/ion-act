@@ -116,6 +116,46 @@ def test_cast_py_still_works_as_a_pure_python_escape_hatch(tmp_path):
     assert story.world.events[-1].payload["text"] == "Hello there."
 
 
+def test_load_story_wires_the_optional_location_graph_onto_story(tmp_path):
+    """docs/07-action-legality.md: entities.yaml's optional `locations:`
+    key ends up on Story.location_graph, and target_kind on an act ends up
+    on its ActSpec -- both via the normal load_story() path, not just the
+    lower-level loader functions (already covered directly in
+    tests/test_locations.py)."""
+    (tmp_path / "entities.yaml").write_text(
+        "player: player\n"
+        "entities:\n"
+        "  - id: player\n    type: character\n    location: room_a\n"
+        "  - id: thing\n    type: object\n    location: room_b\n"
+        "locations:\n"
+        "  room_a:\n    exits: [room_b]\n"
+        "  room_b:\n    exits: [room_a]\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "beats.yaml").write_text("beats: []\n", encoding="utf-8")
+    (tmp_path / "view_actions.yaml").write_text("intro: hi\n", encoding="utf-8")
+    (tmp_path / "discourse.yaml").write_text(
+        "verbs:\n  - {phrase: examine, kind: examine}\n"
+        "acts:\n  examine: {domain_verb: Examine, arg: object, target_kind: entity}\n",
+        encoding="utf-8",
+    )
+
+    story = load_story(tmp_path, player_id="player")
+
+    assert story.location_graph == {"room_a": [("room_b", None)], "room_b": [("room_a", None)]}
+    assert story.act_table["examine"].target_kind == "entity"
+
+
+def test_load_story_leaves_location_graph_none_when_locations_key_is_absent():
+    tea = load_story("content/tea_for_three")
+    # Tea for Three now authors a locations: graph (docs/07-action-legality.md);
+    # The Handshake still doesn't, and must keep working unaffected.
+    handshake = load_story("content/the_handshake")
+
+    assert tea.location_graph is not None
+    assert handshake.location_graph is None
+
+
 def _write_minimal_story(content_dir):
     (content_dir / "entities.yaml").write_text(
         "player: player\nentities:\n  - id: someone\n    type: character\n    location: room\n",

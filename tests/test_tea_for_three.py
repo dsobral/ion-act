@@ -90,6 +90,39 @@ def test_wrongful_accusation_is_a_soft_failure_and_the_story_recovers(capsys):
     assert story.world.ending == "solved"
 
 
+def test_cannot_go_directly_from_garden_to_study(capsys):
+    """docs/07-action-legality.md: the study is only reachable via the
+    drawing room. Going there directly from the starting garden location
+    must be rejected (with a specific line, not silently teleporting the
+    player), and the story must remain fully playable afterwards."""
+    random.seed(5)
+    story = load_story("content/tea_for_three")
+
+    run_story(story, console=ConsoleView(), input_fn=scripted_input(["go study", "quit"]))
+
+    assert story.world.entity("detective").location == "garden"
+    assert "can't get there directly" in capsys.readouterr().out
+
+
+def test_examining_a_study_object_from_elsewhere_is_rejected(capsys):
+    """docs/07-action-legality.md: examine requires the target to be at
+    the player's own location -- the ledger lives in the study, not the
+    garden."""
+    random.seed(6)
+    story = load_story("content/tea_for_three")
+
+    run_story(story, console=ConsoleView(), input_fn=scripted_input(["examine ledger", "quit"]))
+
+    out = capsys.readouterr().out
+    assert "don't see anything like that here" in out
+    # has_event() is turn-scoped (checks only "this turn"), and the turn has
+    # since advanced past when "examine ledger" was typed -- check the full
+    # event log instead, to actually assert Examine never fired at all.
+    assert not any(
+        e.kind == "domain_action" and e.payload.get("verb") == "Examine" for e in story.world.events
+    )
+
+
 def test_happy_path_never_hits_an_empty_candidate_set():
     """The beat collection must be rich enough to always have a satisfied
     beat on every turn of the documented solve path -- an empty candidate

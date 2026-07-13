@@ -17,6 +17,29 @@ and Facade (Mateas & Stern, 2002-2003). See `docs/` for the full design:
   alternative to `cast.py` for the common case, why dialogue text
   shouldn't live in YAML strings, and a precise account of what still
   needs real Python.
+- [`docs/06-view-layer-expansion.md`](docs/06-view-layer-expansion.md) —
+  research/plan (no code yet) for presentation targets beyond the text
+  console: a web page, a web page exported to real Inform 7, a Ren'Py-style
+  2D visual novel, and Unity/Godot, each worked through concretely against
+  both example stories, with a ranked recommendation.
+- [`docs/07-action-legality.md`](docs/07-action-legality.md) — location
+  connectivity, gated exits, and target visibility: an optional
+  `locations:` graph in `entities.yaml` and an optional `target_kind:
+  entity` per act, both reusing the existing precondition mini-language
+  and narrated through ordinary reaction beats, no new mechanism.
+- [`docs/08-formal-logic-for-beats.md`](docs/08-formal-logic-for-beats.md)
+  — research/analysis on whether the beat layer should use a more formal
+  logic system (production rules, Prolog/Datalog, ASP, planning): splits
+  "the beat logic" into precondition evaluation vs. dramatic-pacing
+  selection, weighs each candidate against this project's own history
+  (ION-Act's original Jess engine, Weyhrauch's SBDM), and recommends
+  against a core swap in favor of two narrow, optional follow-ups -- both
+  now implemented (§4; `docs/09-static-verification.md`).
+- [`docs/09-static-verification.md`](docs/09-static-verification.md) — the
+  second follow-up: `tools/verify_story.py`, an optional, author-time
+  checker (never imported by the engine) for location reachability,
+  dangling `must_follow` references, and a best-effort, honestly-limited
+  bound check on whether a beat's precondition could ever be satisfied.
 
 ## Quickstart
 
@@ -40,6 +63,19 @@ Each story defines its own commands; Tea for Three's are `go <place>`,
 ```
 python -m pytest tests/ -v
 ```
+
+## Optional: verifying story content
+
+```
+python tools/verify_story.py content/tea_for_three
+```
+
+A standalone, author-facing checker (`docs/09-static-verification.md`) --
+never imported by the engine, so it can't affect actual play. Catches
+unreachable locations, dangling `must_follow` references, and (best
+effort, with stated limitations) beat preconditions that can never be
+satisfied given every beat's own effects. Exits `1` if it finds anything
+at `FAIL` level, `0` otherwise.
 
 ## Optional: LLM-backed narration and input parsing
 
@@ -84,6 +120,7 @@ side-by-side):
 | `MAX_WORDS` / `MAX_CHARS` | `30` / `400` | how much the model is allowed to write |
 | `CONFIDENCE_THRESHOLD` | `0.5` | discourse classification cutoff |
 | `ALWAYS_CLASSIFY` | `false` | `true` = ask the LLM before the keyword parser, not just after it misses |
+| `SUPPRESS_THINKING` | `false` | `true` = work around "reasoning" models (Qwen3-style) that burn their whole token budget on a hidden `<think>` block and never reach visible content. Only tested to help on llama.cpp-based servers (LM Studio, etc.) |
 
 **Prompts are content, not code.** A story's optional
 `content/<name>/prompts/` directory holds `narrator.md` (the general
@@ -121,14 +158,22 @@ A story is a directory under `content/`. Four files are required, one is
 optional:
 
 - `entities.yaml` — required. A top-level `player: <entity id>` key, a
-  `story_values` map (initial floats), and an `entities` list (`id`,
-  `type`, `location`, `properties` incl. a display `name`).
+  `story_values` map (initial floats), an `entities` list (`id`, `type`,
+  `location`, `properties` incl. a display `name`), and an optional
+  `locations` map (`docs/07-action-legality.md`) of location id → `exits`
+  (a list of destination ids, or `{to, requires}` for a gated exit using
+  the same precondition mini-language as `beats.yaml`). Omit `locations`
+  entirely for full legacy connectivity (every location reachable from
+  anywhere) — The Handshake does this, since its single location makes
+  connectivity moot.
 - `beats.yaml` — required. An optional `story_arcs` list (only needed for
   pacing-arc scoring) and a `beats` list. Each beat's `precondition` is a
   small boolean expression evaluated against a fixed helper namespace:
   `story(name)`, `at(entity, location)`, `prop(entity, name)`,
   `did(verb, **kwargs)`, `used(beat_id)`, `times(beat_id)`,
-  `remembers(agent_id, verb, **kwargs)`, `beats_played`, `always`. See
+  `remembers(agent_id, verb, **kwargs)`, `reachable(from_location,
+  to_location)` (multi-hop, via the optional `locations:` graph below —
+  `docs/08-formal-logic-for-beats.md` §4), `beats_played`, `always`. See
   `ion_act/content.py::_build_precondition_env` for the full list, and
   either existing story's `beats.yaml` for real examples. **Every story
   needs some way for `beats_played` to advance even when the player does
@@ -143,13 +188,24 @@ optional:
 - `discourse.yaml` — required. A story's own vocabulary: a `verbs` list
   (`phrase` → act `kind`, many-to-one is fine) and an `acts` map (`kind` →
   `{domain_verb, arg}`, or `{special: move}` for a `go`-style act that
-  moves the player instead of emitting a plain domain action). There is
+  moves the player instead of emitting a plain domain action). An act can
+  also set `target_kind: entity` (`docs/07-action-legality.md`) to require
+  its target be a real entity at the player's own location — use this for
+  acts whose target is an entity id (Tea for Three: `examine`, `accuse`,
+  `comfort`), not for free-text targets (`ask_about`'s `topic`). There is
   **no** implicit fallback — the engine itself isn't coupled to any one
   story's verbs, so even Tea for Three defines its own
   (`content/tea_for_three/discourse.yaml`); a missing file raises a clear
   error at load time rather than silently borrowing another story's
   vocabulary. See it or `content/the_handshake/discourse.yaml` for the
   format.
+- **If a story uses `locations:` exits or `target_kind: entity`**, author
+  a `did('BlockedMove')` and/or `did('NotVisible')` reaction beat in
+  `beats.yaml` with a `BlockedMove`/`NotVisible` template in
+  `view_actions.yaml` (see Tea for Three's `b_blocked_move`/
+  `b_not_visible`) — otherwise a blocked action is silently rejected with
+  no narration at all. Same class of authoring requirement as the
+  `beats_played` note above; see `docs/07-action-legality.md`.
 - `cast.py` **or** `cast.yaml` — both optional; `cast.py` wins if a story
   somehow has both. `cast.yaml` (see Tea for Three's) covers the common
   "conditioned, non-repeating dialogue pool" pattern declaratively — a
@@ -187,7 +243,13 @@ per-agent memory for context-budgeted, history-aware narration, and
 escalates to the LLM for input parsing only when the deterministic
 keyword parser misses. The engine still runs entirely offline by
 default; nothing above requires `--llm` or the `openai` package.
-`cast.yaml` (`docs/05-cast-yaml.md`) is the newest piece: Tea for Three's
-custom character behavior is now fully data-driven (`cast.py` deleted),
-with `cast.py` kept as a precisely-scoped Python escape hatch for what
-that declarative pattern genuinely can't express, not a default.
+`cast.yaml` (`docs/05-cast-yaml.md`) came next: Tea for Three's custom
+character behavior is now fully data-driven (`cast.py` deleted), with
+`cast.py` kept as a precisely-scoped Python escape hatch for what that
+declarative pattern genuinely can't express, not a default. Newest is
+action legality (`docs/07-action-legality.md`): an optional location
+connectivity graph (with gated exits reusing the same precondition
+mini-language) and an optional target-visibility check per act, both
+narrated through ordinary reaction beats rather than a new mechanism —
+Tea for Three now rejects `go study` directly from the garden and
+`examine`/`accuse`/`comfort` on anything not at the player's own location.

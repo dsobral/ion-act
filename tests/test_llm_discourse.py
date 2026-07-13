@@ -7,6 +7,7 @@ from unittest.mock import patch
 from ion_act.discourse import KeywordDiscourseParser
 from ion_act.llm_client import LLMConfig
 from ion_act.llm_discourse import LLMDiscourseParser
+from ion_act.world import Entity, WorldState
 
 
 def make_parser(confidence_threshold=0.5, always_classify=False):
@@ -169,3 +170,119 @@ def test_build_messages_lists_the_stories_own_vocabulary_and_targets():
     assert "accuse" in system and "examine" in system and "none" in system
     assert "colonel_whitfield" in system and "sugar_bowl" in system
     assert messages[1]["content"] == 'Player typed: "some free text"'
+
+
+# -- dynamic, per-turn vocabulary scoping (docs/07-action-legality.md) --
+
+
+def _world_with_graph():
+    world = WorldState()
+    world.add_entity(Entity(id="detective", type="character", location="garden"))
+    world.add_entity(Entity(id="colonel_whitfield", type="character", location="drawing_room"))
+    world.add_entity(Entity(id="ledger", type="object", location="study"))
+    graph = {
+        "garden": [("drawing_room", None)],
+        "drawing_room": [("garden", None), ("study", None)],
+        "study": [("drawing_room", None)],
+    }
+    return world, graph
+
+
+def make_dynamic_parser(**overrides):
+    world, graph = _world_with_graph()
+    fallback = KeywordDiscourseParser({"accuse": "accuse", "examine": "examine", "go": "go"})
+    config = LLMConfig(base_url="http://x", model="m")
+    kwargs = dict(
+        config=config,
+        fallback=fallback,
+        valid_kinds=["accuse", "examine", "go"],
+        world=world,
+        player_id="detective",
+        location_graph=graph,
+        all_locations=["garden", "drawing_room", "study"],
+    )
+    kwargs.update(overrides)
+    return LLMDiscourseParser(**kwargs), world
+
+
+def test_dynamic_targets_exclude_a_location_not_reachable_from_here():
+    """From the garden, the study (only reachable via the drawing room)
+    must not be offered to the model at all -- the core ask: don't even
+    present study as an option when it isn't directly reachable."""
+    parser, _world = make_dynamic_parser()
+
+    messages = parser._build_messages("go somewhere")
+
+    system = messages[0]["content"]
+    assert "drawing_room" in system
+    assert "study" not in system
+
+
+def test_dynamic_targets_include_only_entities_at_the_players_own_location():
+    parser, _world = make_dynamic_parser()
+
+    messages = parser._build_messages("examine something")
+
+    system = messages[0]["content"]
+    assert "colonel_whitfield" not in system  # in the drawing room, not the garden
+    assert "ledger" not in system  # in the study
+
+
+def test_dynamic_targets_update_as_the_player_moves():
+    parser, world = make_dynamic_parser()
+    world.move("detective", "drawing_room")
+
+    messages = parser._build_messages("go somewhere")
+
+    system = messages[0]["content"]
+    assert "study" in system  # now reachable
+    assert "garden" in system
+    assert "colonel_whitfield" in system  # now co-located
+
+
+def test_dynamic_mode_states_the_players_current_location_for_context():
+    """The context sentence -- not just a narrower list -- is what gives a
+    capable model a shot at mapping vague phrasing ("go inside") to the
+    one place actually reachable from here (docs/07-action-legality.md)."""
+    parser, _world = make_dynamic_parser()
+
+    messages = parser._build_messages("go inside")
+
+    assert "currently at: garden" in messages[0]["content"]
+
+
+def test_a_gated_exit_is_excluded_until_its_precondition_holds():
+    world, graph = _world_with_graph()
+    graph["drawing_room"] = [("garden", None), ("study", lambda w: w.story.get("unlocked") >= 1)]
+    world.move("detective", "drawing_room")
+    parser, _ = make_dynamic_parser(world=world, location_graph=graph)
+
+    messages = parser._build_messages("go somewhere")
+    assert "study" not in messages[0]["content"]
+
+    world.story.apply({"unlocked": 1})
+    messages = parser._build_messages("go somewhere")
+    assert "study" in messages[0]["content"]
+
+
+def test_no_location_graph_falls_back_to_all_known_locations():
+    """A story with no locations: graph authored (e.g. The Handshake) still
+    gets full legacy connectivity in the LLM's vocabulary too, not just in
+    apply_discourse_act's enforcement."""
+    parser, _world = make_dynamic_parser(location_graph=None)
+
+    messages = parser._build_messages("go somewhere")
+
+    system = messages[0]["content"]
+    assert "study" in system and "drawing_room" in system
+
+
+def test_without_world_or_player_id_falls_back_to_the_static_valid_targets():
+    """Backward compatible: direct construction without world/player_id
+    (as every other test in this file does) keeps the old static-list
+    behavior, with no "currently at" sentence."""
+    parser = make_parser()
+
+    messages = parser._build_messages("some free text")
+
+    assert "currently at" not in messages[0]["content"]
