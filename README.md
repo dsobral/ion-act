@@ -54,6 +54,13 @@ and Facade (Mateas & Stern, 2002-2003). See `docs/` for the full design:
   preconditions/dynamically-computed effects, mirroring `cast.py`'s role,
   additive with the YAML form rather than replacing it. Fully additive,
   zero behavior change for either example story.
+- [`docs/11-act-scene-hierarchy.md`](docs/11-act-scene-hierarchy.md) —
+  should Sobral's act/scene hierarchy actually be implemented? A genuine
+  response to a real authorial-cost problem, but not yet earned at this
+  project's current scale (evidenced, not asserted: everything it would
+  provide is already covered more cheaply by existing mechanisms), with
+  a concrete scale threshold for revisiting it and a cheaper first step
+  (a plain `scene` story value) than the full hierarchy.
 
 ## Quickstart
 
