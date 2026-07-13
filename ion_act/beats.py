@@ -145,6 +145,7 @@ class BeatSequencer:
         self,
         beats: list[Beat],
         arcs: list[StoryArc] | None = None,
+        interventions: list[Beat] | None = None,
     ) -> None:
         self.beats: dict[str, Beat] = {b.id: b for b in beats}
         self.arcs: dict[str, StoryArc] = {a.name: a for a in (arcs or [])}
@@ -153,6 +154,21 @@ class BeatSequencer:
         self.last_beat_location: str | None = None
         self.last_distribution: list[tuple[str, float]] = []
         self._error_terms: dict[str, list[float]] = defaultdict(list)
+        # A second, separate, optional candidate pool (docs/10-agent-
+        # autonomy-and-narrative-intervention.md): the Narrative Manager's
+        # own corrective/steering beats. Reuses the Beat dataclass verbatim
+        # (precondition/effects/goals all already fit) but its own history/
+        # used-set, deliberately NOT beats_played/beats_used -- an
+        # intervention firing must not silently change the meaning of an
+        # existing `beats_played >= N` pacing threshold authored before
+        # interventions existed. Selected by next_intervention(), a
+        # separate, smaller pass than next_beat()'s 6 steps: no story-arc
+        # scoring (arc_drift()/stalled() already let an intervention's own
+        # *precondition* express "the story needs a nudge" declaratively),
+        # just satisfied -> highest priority -> a plain weighted draw.
+        self.interventions: dict[str, Beat] = {i.id: i for i in (interventions or [])}
+        self.intervention_used: set[str] = set()
+        self.intervention_history: list[str] = []
 
     @property
     def beats_played(self) -> int:
@@ -266,3 +282,93 @@ class BeatSequencer:
         time signal, per doc 1 Sec. 2.3 -- not a runtime failure."""
         terms = self._error_terms.get(name, [])
         return math.sqrt(sum(terms))
+
+    # -- interventions (docs/10-agent-autonomy-and-narrative-intervention.md) --
+
+    def _intervention_candidates(self) -> list[Beat]:
+        return [
+            b
+            for b in self.interventions.values()
+            if (b.id not in self.intervention_used or b.repeatable)
+        ]
+
+    def next_intervention(self, world: WorldState) -> Beat | None:
+        """A second, separate selection, run *in addition to* (not instead
+        of, not competing with) next_beat()'s own selection -- the
+        Narrative Manager still decides beats exactly as before; this is
+        purely additive. Satisfied -> highest priority -> weighted random
+        draw among ties; no story-value-arc scoring step, since an
+        intervention's own precondition (typically built from arc_drift()/
+        stalled()) already expresses exactly when it should fire."""
+        satisfied = [b for b in self._intervention_candidates() if b.precondition(world)]
+        if not satisfied:
+            return None
+
+        highest = max(b.resolved_priority(world) for b in satisfied)
+        top = [b for b in satisfied if b.resolved_priority(world) == highest]
+        weights = {b.id: b.resolved_weight(world) for b in top}
+        total = sum(weights.values())
+        if total <= 0:
+            return self.interventions[random.choice([b.id for b in top])]
+
+        r = random.uniform(0, total)
+        upto = 0.0
+        chosen_id = top[-1].id
+        for b in top:
+            upto += weights[b.id]
+            if upto >= r:
+                chosen_id = b.id
+                break
+        return self.interventions[chosen_id]
+
+    def select_intervention(self, intervention: Beat, world: WorldState) -> None:
+        world.emit("intervention_start", None, beat_id=intervention.id)
+        if intervention.on_select:
+            intervention.on_select(world)
+        self.intervention_history.append(intervention.id)
+        self.intervention_used.add(intervention.id)
+
+    def succeed_intervention(self, intervention: Beat, world: WorldState) -> None:
+        world.story.apply(intervention.resolve_effects(world))
+        world.emit("intervention_succeed", None, beat_id=intervention.id)
+        if intervention.on_succeed:
+            intervention.on_succeed(world)
+
+    def abort_intervention(self, intervention: Beat, world: WorldState) -> None:
+        world.emit("intervention_abort", None, beat_id=intervention.id)
+        if intervention.on_abort:
+            intervention.on_abort(world)
+
+
+def arc_drift(world: WorldState, name: str) -> float:
+    """How far story value `name` currently sits from its authored arc's
+    ideal trajectory *right now* (`StoryArc.ideal_value_at`, the same
+    reference line `cumulative_error` already scores against) -- the
+    declarative building block for an intervention precondition like "the
+    tension arc has drifted too far, inject a complication."  Reads
+    `world.story_arcs`/`world.beat_count`, mirrored there by
+    content.load_story() specifically so this (and the precondition
+    mini-language's `arc_drift()` helper, ion_act/content.py) never needs
+    the BeatSequencer itself -- preconditions only ever see a WorldState.
+    0.0 if `name` has no authored arc (nothing to drift from)."""
+    arc = world.story_arcs.get(name)
+    if arc is None:
+        return 0.0
+    current = world.story.get(name, arc.initial)
+    ideal = arc.ideal_value_at(world.beat_count)
+    return abs(current - ideal)
+
+
+def stalled(world: WorldState, name: str, turns: int) -> bool:
+    """Has nothing affected story value `name` in the last `turns` beats
+    (regular or intervention)? Reads `world.beat_history`/`world.
+    beat_effects` (also mirrored by content.load_story() for the same
+    reason as arc_drift above). False while fewer than `turns` beats have
+    played at all yet -- "stalled" shouldn't fire prematurely at the very
+    start of a story."""
+    if turns <= 0 or world.beat_count < turns:
+        return False
+    for beat_id in world.beat_history[-turns:]:
+        if world.beat_effects.get(beat_id, {}).get(name, 0.0) != 0.0:
+            return False
+    return True

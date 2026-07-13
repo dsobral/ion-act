@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Callable, Iterable
 
 from ion_act.console_view import ConsoleView
+from ion_act.controllers import HumanController, PlayerQuit
 from ion_act.discourse import ActSpec, DEFAULT_ACT_TABLE, DiscourseAct, DiscourseParser
 from ion_act.story import Story
 from ion_act.view import ViewAction, ViewManager
@@ -26,33 +27,41 @@ from ion_act.view import ViewAction, ViewManager
 def apply_discourse_act(
     act: DiscourseAct,
     world,
-    player_id: str,
+    actor_id: str,
     act_table: dict[str, ActSpec] | None = None,
     valid_locations: Iterable[str] | None = None,
     location_graph: dict[str, list[tuple[str, Callable[[object], bool] | None]]] | None = None,
 ) -> bool:
     """Turns a parsed DiscourseAct into a change to the world: either the
-    "move" special case (the `go` act moves the player entity) or a plain
+    "move" special case (the `go` act moves `actor_id`) or a plain
     `world.domain_action(...)` that beat preconditions can react to via
     `world.has_event(...)`. `act_table` is a story's own vocabulary (see
     ion_act/discourse.py); omit it to get Tea for Three's original one.
 
+    `actor_id` is deliberately generic, not "the player" (docs/10-agent-
+    autonomy-and-narrative-intervention.md): this is the one shared
+    action-legality layer every Controller's decided action funnels
+    through -- a HumanController's parsed input and an Autonomous
+    controller's ambient decision are validated identically, so an
+    autonomous character can't move somewhere illegal or act on something
+    out of reach any more than a human player already couldn't.
+
     Action legality (docs/07-action-legality.md):
     - `location_graph`, if given, restricts `go` to the current location's
-      authored exits (moving to the player's *current* location is always
+      authored exits (moving to the actor's *current* location is always
       allowed regardless -- a harmless no-op, and preserves the existing
       "go study" repeated-turn idiom used to let a second beat fire on a
       later turn). An exit whose `requires` gate currently evaluates false
       blocks the move the same way a missing exit does. `None` (no graph
       authored) preserves full legacy connectivity. Either kind of block
-      emits `world.domain_action("BlockedMove", player_id, target=...,
-      reason=...)` instead of moving the player, and returns True: this is
+      emits `world.domain_action("BlockedMove", actor_id, target=...,
+      reason=...)` instead of moving the actor, and returns True: this is
       a recognized, legitimate `go` attempt that a story can narrate via an
       ordinary reaction beat, exactly like a premature `Accuse` already is
       -- not lumped in with "the parser didn't understand you."
     - `spec.target_kind == "entity"` requires the target to be a real
-      entity currently at the player's own location; otherwise emits
-      `world.domain_action("NotVisible", player_id, target=...)` instead of
+      entity currently at the actor's own location; otherwise emits
+      `world.domain_action("NotVisible", actor_id, target=...)` instead of
       the act's real domain verb, and also returns True for the same
       reason.
 
@@ -64,7 +73,7 @@ def apply_discourse_act(
     case matters specifically for LLM-classified input: an LLM can name a
     target that was never a real location (e.g. "go inside" ->
     target="inside"), and `world.move()` itself performs no validation --
-    without this check the player would be silently stranded at a
+    without this check the actor would be silently stranded at a
     nonexistent location where no beat's precondition can ever match
     again, permanently softlocking the story with no error and no further
     output. Callers should treat a False return the same as
@@ -81,22 +90,22 @@ def apply_discourse_act(
         if valid_locations is not None and act.target not in valid_locations:
             return False
 
-        current = world.entity(player_id).location
+        current = world.entity(actor_id).location
         if act.target == current or location_graph is None:
-            world.move(player_id, act.target)
+            world.move(actor_id, act.target)
             return True
 
         exits = location_graph.get(current, [])
         match = next((e for e in exits if e[0] == act.target), None)
         if match is None:
-            world.domain_action("BlockedMove", player_id, target=act.target, reason="no_path")
+            world.domain_action("BlockedMove", actor_id, target=act.target, reason="no_path")
             return True
         _dest, gate = match
         if gate is not None and not gate(world):
-            world.domain_action("BlockedMove", player_id, target=act.target, reason="blocked")
+            world.domain_action("BlockedMove", actor_id, target=act.target, reason="blocked")
             return True
 
-        world.move(player_id, act.target)
+        world.move(actor_id, act.target)
         return True
 
     if spec.domain_verb is None:
@@ -104,13 +113,13 @@ def apply_discourse_act(
 
     if spec.target_kind == "entity" and act.target:
         target_entity = world.entities.get(act.target)
-        player_location = world.entity(player_id).location
-        if target_entity is None or target_entity.location != player_location:
-            world.domain_action("NotVisible", player_id, target=act.target)
+        actor_location = world.entity(actor_id).location
+        if target_entity is None or target_entity.location != actor_location:
+            world.domain_action("NotVisible", actor_id, target=act.target)
             return True
 
     args = {spec.arg: act.target} if spec.arg else {}
-    world.domain_action(spec.domain_verb, player_id, **args)
+    world.domain_action(spec.domain_verb, actor_id, **args)
     return True
 
 
@@ -151,26 +160,111 @@ def _resolve_one_beat(story: Story, view_manager: ViewManager, console: ConsoleV
     return True
 
 
+def _resolve_intervention(story: Story, view_manager: ViewManager, console: ConsoleView) -> bool:
+    """A second, separate, optional pass (docs/10-agent-autonomy-and-
+    narrative-intervention.md): the Narrative Manager's own corrective/
+    steering beats, run *after* normal beat resolution each turn --
+    additive, never competing for the same turn's beat slot. A no-op
+    (returns True immediately) if the story defines no `interventions:` at
+    all, so this is invisible to every story that doesn't opt in.
+
+    Renders/witnesses only events emitted *during this call* (an explicit
+    event-count marker, not `events_this_turn()`) -- `_resolve_one_beat`
+    already rendered/witnessed everything up to this point this turn;
+    reusing `events_this_turn()` here would re-render and double-witness
+    that same batch.
+    """
+    intervention = story.sequencer.next_intervention(story.world)
+    if intervention is None:
+        return True
+
+    story.sequencer.select_intervention(intervention, story.world)
+    start = len(story.world.events)
+    unsatisfied = story.cast.perform_goals(intervention.goals, story.world)
+    new_events = story.world.events[start:]
+    story.cast.witness_turn(new_events, story.world)
+    console.render(view_manager.render_events(new_events, story.world))
+
+    if unsatisfied:
+        story.sequencer.abort_intervention(intervention, story.world)
+    else:
+        story.sequencer.succeed_intervention(intervention, story.world)
+
+    if story.world.ended:
+        console.render([ViewAction("end_story", {"ending": story.world.ending})])
+        return False
+
+    return True
+
+
+def _run_controllers(story: Story, console: ConsoleView, controllers: dict) -> bool:
+    """Give every controllable character a chance to decide an action this
+    turn, *before* beat selection (docs/10-agent-autonomy-and-narrative-
+    intervention.md) -- so an autonomous decision is did()-visible to beat
+    preconditions checked immediately afterward, the same turn, not just
+    next turn via effects/memory.
+
+    `controllers` (built once by run_story(): the player's HumanController
+    first, then whatever AutonomousControllers content.load_story()
+    registered, in their original order) is passed in explicitly rather
+    than stored on Story -- the player's controller needs this call's real
+    `input_fn`/`parser` (which tests override), only known at run_story()
+    time. Every decided action funnels through the same
+    `apply_discourse_act` legality check (§2 of the design) regardless of
+    which kind of controller decided it. Only the player gets the "(I
+    don't understand that.)" fallback line on an unhandled act -- an
+    autonomous controller's own decision failing legality is a
+    content-authoring concern, not player-facing feedback.
+
+    Returns False if the player quit (PlayerQuit), True otherwise.
+    """
+    try:
+        for actor_id, controller in controllers.items():
+            act = controller.decide(story.world)
+            handled = act is not None and apply_discourse_act(
+                act, story.world, actor_id, story.act_table,
+                valid_locations=story.location_descriptions.keys(),
+                location_graph=story.location_graph,
+            )
+            if not handled and actor_id == story.player_id:
+                console.render([ViewAction("print_line", {"text": "(I don't understand that.)"})])
+    except PlayerQuit:
+        return False
+
+    return True
+
+
 def run_story(
     story: Story,
     console: ConsoleView | None = None,
     parser: DiscourseParser | None = None,
     input_fn: Callable[[], str] | None = None,
 ) -> None:
-    """The Phase 3 engine loop. `input_fn` is injectable so tests can drive
-    a scripted playthrough without real stdin (see tests/test_console_loop.py
-    and tests/test_tea_for_three.py). `parser` defaults to the story's own
+    """The Phase 3 engine loop, extended (docs/10-agent-autonomy-and-
+    narrative-intervention.md) to run every controllable character's
+    Controller each turn, not just read the player's input directly.
+    `input_fn` is injectable so tests can drive a scripted playthrough
+    without real stdin (see tests/test_console_loop.py and
+    tests/test_tea_for_three.py). `parser` defaults to the story's own
     `discourse_parser` (set by content.load_story() from an optional
     discourse.yaml); pass one explicitly to override it, e.g. in tests."""
     console = console or ConsoleView()
     parser = parser or story.discourse_parser
     input_fn = input_fn or console.prompt
     view_manager = ViewManager(story.narrator, story.location_descriptions, player_id=story.player_id)
+    # Player's HumanController first (built here, not stored on Story: needs
+    # this call's real input_fn/parser, which tests override), then whatever
+    # AutonomousControllers content.load_story() registered, in their
+    # original order (docs/10-agent-autonomy-and-narrative-intervention.md).
+    controllers = {story.player_id: HumanController(input_fn, parser)}
+    for entity_id, controller in story.controllers.items():
+        if entity_id != story.player_id:
+            controllers[entity_id] = controller
 
     if story.intro:
         print(story.intro)
 
-    # Opening: resolve whatever beat(s) fire before the player has done
+    # Opening: resolve whatever beat(s) fire before anyone has done
     # anything (e.g. the story's inciting incident, doc 2 Sec. 7.4's
     # b_collapse). If the very first beat already ends the story, stop.
     # The turn is advanced immediately afterwards -- every _resolve_one_beat
@@ -180,23 +274,17 @@ def run_story(
     # against world.turn, not by "since the last call".
     if not _resolve_one_beat(story, view_manager, console):
         return
+    if not _resolve_intervention(story, view_manager, console):
+        return
     story.world.advance_turn()
 
     for _ in range(story.max_turns):
-        text = input_fn()
-        if text.strip().lower() in {"quit", "exit"}:
+        if not _run_controllers(story, console, controllers):
             break
 
-        act = parser.parse(text)
-        handled = act is not None and apply_discourse_act(
-            act, story.world, story.player_id, story.act_table,
-            valid_locations=story.location_descriptions.keys(),
-            location_graph=story.location_graph,
-        )
-        if not handled:
-            console.render([ViewAction("print_line", {"text": "(I don't understand that.)"})])
-
         if not _resolve_one_beat(story, view_manager, console):
+            break
+        if not _resolve_intervention(story, view_manager, console):
             break
 
         story.world.advance_turn()

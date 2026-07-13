@@ -46,6 +46,9 @@ import yaml
 
 from ion_act.agents import Cast, CharacterAgent
 from ion_act.beats import Beat, BeatGoal, BeatSequencer, StoryArc
+from ion_act.beats import arc_drift as beats_arc_drift
+from ion_act.beats import stalled as beats_stalled
+from ion_act.controllers import AutonomousController, has_ambient_rules
 from ion_act.discourse import ActSpec, KeywordDiscourseParser
 from ion_act.variant_rules import VariantGroup, load_lines_file, make_variant_reactive_rule
 from ion_act.memory import omniscient_sensor
@@ -127,6 +130,20 @@ def _build_precondition_env(world: WorldState) -> dict[str, Any]:
     def reachable(from_location: str, to_location: str) -> bool:
         return location_is_reachable(world, from_location, to_location)
 
+    def arc_drift(name: str) -> float:
+        """docs/10-agent-autonomy-and-narrative-intervention.md: how far
+        story value `name` currently sits from its authored arc's ideal
+        trajectory right now -- the declarative building block for an
+        intervention precondition ("the tension arc has drifted too far,
+        inject a complication"). See ion_act.beats.arc_drift."""
+        return beats_arc_drift(world, name)
+
+    def stalled(name: str, turns: int) -> bool:
+        """docs/10-agent-autonomy-and-narrative-intervention.md: has
+        nothing affected story value `name` in the last `turns` beats
+        (regular or intervention)? See ion_act.beats.stalled."""
+        return beats_stalled(world, name, turns)
+
     return {
         "__builtins__": {},
         "story": story,
@@ -137,6 +154,8 @@ def _build_precondition_env(world: WorldState) -> dict[str, Any]:
         "times": times,
         "remembers": remembers,
         "reachable": reachable,
+        "arc_drift": arc_drift,
+        "stalled": stalled,
         "beats_played": world.beat_count,
         "always": True,
     }
@@ -161,21 +180,13 @@ def _compile_precondition(expr: str) -> Callable[[WorldState], bool]:
     return test
 
 
-def _load_beats(path: Path) -> tuple[list[Beat], list[StoryArc]]:
-    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-
-    arcs = [
-        StoryArc(
-            name=a["name"],
-            initial=a["initial"],
-            avg_target=a["avg_target"],
-            beat_max=a["beat_max"],
-        )
-        for a in data.get("story_arcs", [])
-    ]
-
+def _parse_beat_list(raw_list: list[dict]) -> list[Beat]:
+    """Shared by both `beats:` and the optional `interventions:` section
+    (docs/10-agent-autonomy-and-narrative-intervention.md) -- identical
+    YAML shape, since `BeatSequencer.next_intervention()` reuses the `Beat`
+    dataclass verbatim for its own, separate candidate pool."""
     beats: list[Beat] = []
-    for raw in data.get("beats", []):
+    for raw in raw_list:
         goals = [
             BeatGoal(kind=g["kind"], actor=g.get("actor"), action=dict(g.get("action", {})))
             for g in raw.get("goals", [])
@@ -204,8 +215,31 @@ def _load_beats(path: Path) -> tuple[list[Beat], list[StoryArc]]:
                 on_succeed=on_succeed,
             )
         )
+    return beats
 
-    return beats, arcs
+
+def _load_beats(path: Path) -> tuple[list[Beat], list[StoryArc], list[Beat]]:
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+
+    arcs = [
+        StoryArc(
+            name=a["name"],
+            initial=a["initial"],
+            avg_target=a["avg_target"],
+            beat_max=a["beat_max"],
+        )
+        for a in data.get("story_arcs", [])
+    ]
+
+    beats = _parse_beat_list(data.get("beats", []))
+    # Optional (docs/10-agent-autonomy-and-narrative-intervention.md): the
+    # Narrative Manager's own corrective/steering beats, a second, separate
+    # pool. Absent entirely -> [] -> BeatSequencer.next_intervention()
+    # always returns None -> zero behavior change for a story that doesn't
+    # author this section (both existing example stories don't).
+    interventions = _parse_beat_list(data.get("interventions", []))
+
+    return beats, arcs, interventions
 
 
 def _load_view_actions(path: Path) -> tuple[dict[str, str], dict[str, str], str]:
@@ -389,7 +423,7 @@ def load_story(content_dir: str | Path, player_id: str | None = None, max_turns:
     world = load_entities(content_dir / "entities.yaml")
     resolved_player_id = player_id or world.player_id or "player"
 
-    beats, arcs = _load_beats(content_dir / "beats.yaml")
+    beats, arcs, interventions = _load_beats(content_dir / "beats.yaml")
     templates, location_descriptions, intro = _load_view_actions(content_dir / "view_actions.yaml")
     discourse_parser, act_table = _load_discourse(content_dir)
     location_graph = _load_locations(content_dir)
@@ -403,8 +437,29 @@ def load_story(content_dir: str | Path, player_id: str | None = None, max_turns:
     for agent in cast.agents.values():
         world.agent_memories[agent.entity_id] = agent.memory
 
-    sequencer = BeatSequencer(beats, arcs=arcs)
+    sequencer = BeatSequencer(beats, arcs=arcs, interventions=interventions)
+    # Mirrored onto world for the same reason as location_graph above --
+    # backs the arc_drift()/stalled() precondition helpers
+    # (docs/10-agent-autonomy-and-narrative-intervention.md), which must
+    # not need the sequencer itself.
+    world.story_arcs = dict(sequencer.arcs)
+    world.beat_effects = {b.id: b.scoring_effects() for b in [*beats, *interventions]}
     narrator = TemplateNarrator(templates)
+
+    # Any cast agent with rules registered under AMBIENT_GOAL_KIND gets an
+    # AutonomousController -- an independent, every-turn opportunity to
+    # act, entirely separate from beat-goal dispatch (docs/10-agent-
+    # autonomy-and-narrative-intervention.md). Opt-in purely by the
+    # presence of such rules; neither example story authors any, so this
+    # is empty for both, same as before this feature existed. The player
+    # is deliberately excluded -- it always gets a HumanController
+    # instead, built by main.py::run_story (needs a real input_fn, only
+    # known at that point, not at load time).
+    controllers = {
+        agent.entity_id: AutonomousController(agent)
+        for agent in cast.agents.values()
+        if agent.entity_id != resolved_player_id and has_ambient_rules(agent)
+    }
 
     return Story(
         world=world,
@@ -418,4 +473,5 @@ def load_story(content_dir: str | Path, player_id: str | None = None, max_turns:
         discourse_parser=discourse_parser,
         act_table=act_table,
         location_graph=location_graph,
+        controllers=controllers,
     )

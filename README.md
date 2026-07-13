@@ -40,6 +40,14 @@ and Facade (Mateas & Stern, 2002-2003). See `docs/` for the full design:
   checker (never imported by the engine) for location reachability,
   dangling `must_follow` references, and a best-effort, honestly-limited
   bound check on whether a beat's precondition could ever be satisfied.
+- [`docs/10-agent-autonomy-and-narrative-intervention.md`](docs/10-agent-autonomy-and-narrative-intervention.md)
+  — generalizes character control (a `Controller` abstraction unifying the
+  player's input and an NPC's own independent, opt-in "ambient" decisions,
+  both validated through the same action-legality layer) and adds a
+  second, separate, optional beat pool for Narrative Manager intervention
+  (`interventions:` in `beats.yaml`, with `arc_drift()`/`stalled()`
+  precondition helpers) -- fully additive, zero behavior change for
+  either example story.
 
 ## Quickstart
 
@@ -173,7 +181,10 @@ optional:
   `did(verb, **kwargs)`, `used(beat_id)`, `times(beat_id)`,
   `remembers(agent_id, verb, **kwargs)`, `reachable(from_location,
   to_location)` (multi-hop, via the optional `locations:` graph below —
-  `docs/08-formal-logic-for-beats.md` §4), `beats_played`, `always`. See
+  `docs/08-formal-logic-for-beats.md` §4), `arc_drift(name)` / `stalled(name,
+  turns)` (how far a story value has drifted from its arc, or whether
+  nothing's affected it in N beats — `docs/10-agent-autonomy-and-narrative-
+  intervention.md` §5), `beats_played`, `always`. See
   `ion_act/content.py::_build_precondition_env` for the full list, and
   either existing story's `beats.yaml` for real examples. **Every story
   needs some way for `beats_played` to advance even when the player does
@@ -182,6 +193,12 @@ optional:
   lowest-priority ambient beat (The Handshake's `b_idle`) — otherwise a
   `beats_played >= N` catch-all ending can be unreachable under passive
   play. This was a real bug caught by playtesting, not a hypothetical.
+  An optional sibling `interventions:` list (same shape as `beats:`,
+  `docs/10-agent-autonomy-and-narrative-intervention.md` §5) is the
+  Narrative Manager's own second, separate, additive candidate pool —
+  selected and applied *in addition to*, never instead of, the turn's
+  normal beat, with its own history so it never perturbs `beats_played`.
+  Absent entirely (both example stories) means zero behavior change.
 - `view_actions.yaml` — required. `intro`, `location_descriptions`, and
   `templates` (domain verb → format string, filled with `{actor}` + any
   event payload fields).
@@ -220,6 +237,17 @@ optional:
   neither file covers — and any story with neither, like The Handshake —
   gets a generic agent that just performs whatever a beat's goal
   literally specifies.
+- **Ambient/autonomous NPC behavior** (`docs/10-agent-autonomy-and-narrative-
+  intervention.md`, `cast.py` only for now, not `cast.yaml`): give a
+  character a `ReactiveRule` registered under
+  `ion_act.controllers.AMBIENT_GOAL_KIND` and it gets an independent,
+  every-turn opportunity to act on its own — no beat has to hand it a
+  goal. Unlike an ordinary beat-goal rule (which mutates `world` directly),
+  an ambient rule's `action` must instead *return* a `DiscourseAct` (or
+  `None`, meaning "decided not to act this turn") — that's what lets it be
+  validated through the exact same action-legality checks
+  (`docs/07-action-legality.md`) a human player's input already is.
+  Opt-in purely by authoring such a rule; neither example story does.
 
 Run it with `python main.py --content content/<name>`.
 
@@ -246,10 +274,18 @@ default; nothing above requires `--llm` or the `openai` package.
 `cast.yaml` (`docs/05-cast-yaml.md`) came next: Tea for Three's custom
 character behavior is now fully data-driven (`cast.py` deleted), with
 `cast.py` kept as a precisely-scoped Python escape hatch for what that
-declarative pattern genuinely can't express, not a default. Newest is
+declarative pattern genuinely can't express, not a default. Then came
 action legality (`docs/07-action-legality.md`): an optional location
 connectivity graph (with gated exits reusing the same precondition
 mini-language) and an optional target-visibility check per act, both
 narrated through ordinary reaction beats rather than a new mechanism —
 Tea for Three now rejects `go study` directly from the garden and
 `examine`/`accuse`/`comfort` on anything not at the player's own location.
+Newest is generalized agent control
+(`docs/10-agent-autonomy-and-narrative-intervention.md`, `agent-autonomy`
+branch): a `Controller` abstraction unifying the player's input and an
+NPC's own independent, opt-in "ambient" decisions under one action-legality
+layer, plus a second, separate, optional beat pool
+(`interventions:`/`arc_drift()`/`stalled()`) for Narrative Manager
+steering — both fully additive, zero behavior change for either example
+story.

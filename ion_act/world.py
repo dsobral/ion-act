@@ -117,6 +117,18 @@ class WorldState:
         # the reachable() helper (docs/08-formal-logic-for-beats.md §4).
         # None means no graph was authored: full legacy connectivity.
         self.location_graph: dict[str, list[tuple[str, Callable[["WorldState"], bool] | None]]] | None = None
+        # Mirrored by content.load_story() after BeatSequencer is built, for
+        # the same reason as everything else on this list: preconditions
+        # only ever see a WorldState, never the sequencer itself.
+        # `story_arcs` backs the `arc_drift()` precondition helper (how far
+        # a story value has strayed from its arc's target trajectory);
+        # `beat_effects` (beat/intervention id -> its effects dict) backs
+        # `stalled()` (has anything affected a value in the last N beats).
+        # Both are read-only lookups here (`docs/10-agent-autonomy-and-
+        # narrative-intervention.md`); typed loosely to avoid a circular
+        # import with ion_act.beats (which already imports WorldState).
+        self.story_arcs: dict[str, Any] = {}
+        self.beat_effects: dict[str, dict[str, float]] = {}
 
     # -- entities ---------------------------------------------------
     def add_entity(self, entity: Entity) -> None:

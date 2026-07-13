@@ -13,6 +13,7 @@ from typing import Callable
 
 from ion_act.agents import Cast
 from ion_act.beats import BeatSequencer
+from ion_act.controllers import Controller
 from ion_act.discourse import ActSpec, DEFAULT_ACT_TABLE, DiscourseParser, KeywordDiscourseParser
 from ion_act.narrator import Narrator
 from ion_act.world import WorldState
@@ -42,3 +43,16 @@ class Story:
     # content.load_story() sets these from an optional discourse.yaml.
     discourse_parser: DiscourseParser = field(default_factory=KeywordDiscourseParser)
     act_table: dict[str, ActSpec] = field(default_factory=lambda: dict(DEFAULT_ACT_TABLE))
+    # docs/10-agent-autonomy-and-narrative-intervention.md: AUTONOMOUS
+    # NPC controllers only, keyed by entity id -- the player's own
+    # HumanController is deliberately *not* stored here, since it needs a
+    # real input_fn that only exists at run_story() time, not at
+    # content.load_story() time; run_story() constructs it itself and
+    # always resolves the player's turn first, before this dict's entries.
+    # Populated by content.load_story(): any cast agent with
+    # AMBIENT_GOAL_KIND rules gets an AutonomousController; everyone else
+    # (today's status quo) gets none. Empty by default so hand-built Story
+    # objects (tests, Phase 3) keep working unchanged -- an empty dict
+    # means no NPC has an independent per-turn opportunity, exactly like
+    # before this feature.
+    controllers: dict[str, Controller] = field(default_factory=dict)
