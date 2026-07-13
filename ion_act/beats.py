@@ -129,6 +129,25 @@ class StoryArc:
         return self.initial + t * (self.avg_target - self.initial)
 
 
+@dataclass
+class Intervention:
+    """A Narrative Manager nudge (docs/10-agent-autonomy-and-narrative-
+    intervention.md) -- deliberately much smaller than `Beat`. No
+    priority/weight/goals/must_follow/ends_story: an intervention isn't a
+    narrative event competing for a turn's spotlight, it's the Manager
+    reaching directly into world state (`effects`) so some *ordinary*
+    beat's own precondition becomes newly satisfiable and gets selected,
+    narrated, and recorded by next_beat() exactly as always. Ending the
+    story is a dramatically significant, narratable act -- deliberately
+    left to a real, authored beat the nudge makes reachable, not to
+    invisible causal machinery."""
+
+    id: str
+    precondition: Test
+    effects: dict[str, float] = field(default_factory=dict)
+    repeatable: bool = False
+
+
 class BeatSequencer:
     """Selects the next beat given the current WorldState.
 
@@ -145,7 +164,7 @@ class BeatSequencer:
         self,
         beats: list[Beat],
         arcs: list[StoryArc] | None = None,
-        interventions: list[Beat] | None = None,
+        interventions: list[Intervention] | None = None,
     ) -> None:
         self.beats: dict[str, Beat] = {b.id: b for b in beats}
         self.arcs: dict[str, StoryArc] = {a.name: a for a in (arcs or [])}
@@ -154,19 +173,13 @@ class BeatSequencer:
         self.last_beat_location: str | None = None
         self.last_distribution: list[tuple[str, float]] = []
         self._error_terms: dict[str, list[float]] = defaultdict(list)
-        # A second, separate, optional candidate pool (docs/10-agent-
-        # autonomy-and-narrative-intervention.md): the Narrative Manager's
-        # own corrective/steering beats. Reuses the Beat dataclass verbatim
-        # (precondition/effects/goals all already fit) but its own history/
-        # used-set, deliberately NOT beats_played/beats_used -- an
-        # intervention firing must not silently change the meaning of an
-        # existing `beats_played >= N` pacing threshold authored before
-        # interventions existed. Selected by next_intervention(), a
-        # separate, smaller pass than next_beat()'s 6 steps: no story-arc
-        # scoring (arc_drift()/stalled() already let an intervention's own
-        # *precondition* express "the story needs a nudge" declaratively),
-        # just satisfied -> highest priority -> a plain weighted draw.
-        self.interventions: dict[str, Beat] = {i.id: i for i in (interventions or [])}
+        # A second, separate, optional pool of Narrative Manager nudges
+        # (docs/10-agent-autonomy-and-narrative-intervention.md) -- see
+        # `Intervention` and `apply_interventions()`. Deliberately NOT
+        # beats_played/beats_used/beat_history: a nudge firing must not
+        # silently change the meaning of an existing `beats_played >= N`
+        # pacing threshold authored before interventions existed.
+        self.interventions: dict[str, Intervention] = {i.id: i for i in (interventions or [])}
         self.intervention_used: set[str] = set()
         self.intervention_history: list[str] = []
 
@@ -285,59 +298,44 @@ class BeatSequencer:
 
     # -- interventions (docs/10-agent-autonomy-and-narrative-intervention.md) --
 
-    def _intervention_candidates(self) -> list[Beat]:
-        return [
-            b
-            for b in self.interventions.values()
-            if (b.id not in self.intervention_used or b.repeatable)
-        ]
+    def apply_interventions(self, world: WorldState) -> list[str]:
+        """The Narrative Manager reaching directly into world state --
+        *not* a second narrative track. Every currently-satisfied,
+        not-yet-used-or-repeatable intervention applies its effects
+        directly (one pass, in registration order -- not a fixed-point
+        loop; a nudge that would only unlock a *second* nudge waits for
+        the next turn, a deliberate, simple, safe limitation). No
+        priority/weight/selection: nudges aren't mutually-exclusive
+        narrative choices the way beats are, so every satisfied one just
+        fires.
 
-    def next_intervention(self, world: WorldState) -> Beat | None:
-        """A second, separate selection, run *in addition to* (not instead
-        of, not competing with) next_beat()'s own selection -- the
-        Narrative Manager still decides beats exactly as before; this is
-        purely additive. Satisfied -> highest priority -> weighted random
-        draw among ties; no story-value-arc scoring step, since an
-        intervention's own precondition (typically built from arc_drift()/
-        stalled()) already expresses exactly when it should fire."""
-        satisfied = [b for b in self._intervention_candidates() if b.precondition(world)]
-        if not satisfied:
-            return None
+        Deliberately produces no narratable output and no `beats_played`/
+        `beat_history` entry -- the point is to make an *ordinary,
+        already-authored* beat's precondition newly satisfiable (or its
+        arc score better), so `next_beat()` picks it up and narrates it
+        with its own authored text, exactly as always. The Manager's hand
+        stays invisible. `world.emit("intervention_applied", ...)` is a
+        non-"domain_action" event kind purely for tracing -- invisible to
+        `ViewManager.render_events`/`Cast.witness_turn` by construction
+        (both only ever handle "domain_action"/"moved"), not a new special
+        case. Returns the ids that fired, for tests/tracing.
 
-        highest = max(b.resolved_priority(world) for b in satisfied)
-        top = [b for b in satisfied if b.resolved_priority(world) == highest]
-        weights = {b.id: b.resolved_weight(world) for b in top}
-        total = sum(weights.values())
-        if total <= 0:
-            return self.interventions[random.choice([b.id for b in top])]
-
-        r = random.uniform(0, total)
-        upto = 0.0
-        chosen_id = top[-1].id
-        for b in top:
-            upto += weights[b.id]
-            if upto >= r:
-                chosen_id = b.id
-                break
-        return self.interventions[chosen_id]
-
-    def select_intervention(self, intervention: Beat, world: WorldState) -> None:
-        world.emit("intervention_start", None, beat_id=intervention.id)
-        if intervention.on_select:
-            intervention.on_select(world)
-        self.intervention_history.append(intervention.id)
-        self.intervention_used.add(intervention.id)
-
-    def succeed_intervention(self, intervention: Beat, world: WorldState) -> None:
-        world.story.apply(intervention.resolve_effects(world))
-        world.emit("intervention_succeed", None, beat_id=intervention.id)
-        if intervention.on_succeed:
-            intervention.on_succeed(world)
-
-    def abort_intervention(self, intervention: Beat, world: WorldState) -> None:
-        world.emit("intervention_abort", None, beat_id=intervention.id)
-        if intervention.on_abort:
-            intervention.on_abort(world)
+        Call this *before* next_beat() each turn (see main.py) -- the
+        entire point of a nudge is to be visible to that same turn's
+        precondition check, not just the next one.
+        """
+        fired: list[str] = []
+        for intervention in self.interventions.values():
+            if intervention.id in self.intervention_used and not intervention.repeatable:
+                continue
+            if not intervention.precondition(world):
+                continue
+            world.story.apply(intervention.effects)
+            world.emit("intervention_applied", None, intervention_id=intervention.id)
+            self.intervention_used.add(intervention.id)
+            self.intervention_history.append(intervention.id)
+            fired.append(intervention.id)
+        return fired
 
 
 def arc_drift(world: WorldState, name: str) -> float:

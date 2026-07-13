@@ -43,11 +43,14 @@ and Facade (Mateas & Stern, 2002-2003). See `docs/` for the full design:
 - [`docs/10-agent-autonomy-and-narrative-intervention.md`](docs/10-agent-autonomy-and-narrative-intervention.md)
   — generalizes character control (a `Controller` abstraction unifying the
   player's input and an NPC's own independent, opt-in "ambient" decisions,
-  both validated through the same action-legality layer) and adds a
-  second, separate, optional beat pool for Narrative Manager intervention
-  (`interventions:` in `beats.yaml`, with `arc_drift()`/`stalled()`
-  precondition helpers) -- fully additive, zero behavior change for
-  either example story.
+  both validated through the same action-legality layer) and adds Narrative
+  Manager intervention: an optional `interventions:` list in `beats.yaml`
+  (with `arc_drift()`/`stalled()` precondition helpers) letting the
+  Manager nudge world state directly, *before* beat selection, so an
+  ordinary beat's own precondition becomes newly true in time for
+  `next_beat()` to pick it up the same turn -- not a second narrative
+  track: an intervention narrates nothing itself. Fully additive, zero
+  behavior change for either example story.
 
 ## Quickstart
 
@@ -193,12 +196,18 @@ optional:
   lowest-priority ambient beat (The Handshake's `b_idle`) — otherwise a
   `beats_played >= N` catch-all ending can be unreachable under passive
   play. This was a real bug caught by playtesting, not a hypothetical.
-  An optional sibling `interventions:` list (same shape as `beats:`,
-  `docs/10-agent-autonomy-and-narrative-intervention.md` §5) is the
-  Narrative Manager's own second, separate, additive candidate pool —
-  selected and applied *in addition to*, never instead of, the turn's
-  normal beat, with its own history so it never perturbs `beats_played`.
-  Absent entirely (both example stories) means zero behavior change.
+  An optional sibling `interventions:` list
+  (`docs/10-agent-autonomy-and-narrative-intervention.md` §5) is the
+  Narrative Manager reaching directly into world state — each entry is
+  just `id`/`precondition`/`effects`/`repeatable` (no `goals`/`priority`,
+  a deliberately smaller shape than `beats:`). Every currently-satisfied
+  one applies its `effects` directly, *before* that turn's normal beat is
+  selected, so the nudge can make an ordinary beat's own precondition
+  newly true in time for `next_beat()` to pick it up the same turn — an
+  intervention never narrates anything itself; the only text a player
+  ever sees is the ordinary beat it enabled. Tracked in its own history,
+  so it never perturbs `beats_played`. Absent entirely (both example
+  stories) means zero behavior change.
 - `view_actions.yaml` — required. `intro`, `location_descriptions`, and
   `templates` (domain verb → format string, filled with `{actor}` + any
   event payload fields).
@@ -285,7 +294,8 @@ Newest is generalized agent control
 (`docs/10-agent-autonomy-and-narrative-intervention.md`, `agent-autonomy`
 branch): a `Controller` abstraction unifying the player's input and an
 NPC's own independent, opt-in "ambient" decisions under one action-legality
-layer, plus a second, separate, optional beat pool
-(`interventions:`/`arc_drift()`/`stalled()`) for Narrative Manager
-steering — both fully additive, zero behavior change for either example
-story.
+layer, plus Narrative Manager intervention — an optional `interventions:`
+list (`arc_drift()`/`stalled()` precondition helpers) letting the Manager
+nudge world state directly, before beat selection, rather than narrating
+as a second track of its own — both fully additive, zero behavior change
+for either example story.

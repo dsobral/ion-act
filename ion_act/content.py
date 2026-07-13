@@ -45,7 +45,7 @@ from typing import Any, Callable
 import yaml
 
 from ion_act.agents import Cast, CharacterAgent
-from ion_act.beats import Beat, BeatGoal, BeatSequencer, StoryArc
+from ion_act.beats import Beat, BeatGoal, BeatSequencer, Intervention, StoryArc
 from ion_act.beats import arc_drift as beats_arc_drift
 from ion_act.beats import stalled as beats_stalled
 from ion_act.controllers import AutonomousController, has_ambient_rules
@@ -181,10 +181,6 @@ def _compile_precondition(expr: str) -> Callable[[WorldState], bool]:
 
 
 def _parse_beat_list(raw_list: list[dict]) -> list[Beat]:
-    """Shared by both `beats:` and the optional `interventions:` section
-    (docs/10-agent-autonomy-and-narrative-intervention.md) -- identical
-    YAML shape, since `BeatSequencer.next_intervention()` reuses the `Beat`
-    dataclass verbatim for its own, separate candidate pool."""
     beats: list[Beat] = []
     for raw in raw_list:
         goals = [
@@ -218,7 +214,25 @@ def _parse_beat_list(raw_list: list[dict]) -> list[Beat]:
     return beats
 
 
-def _load_beats(path: Path) -> tuple[list[Beat], list[StoryArc], list[Beat]]:
+def _parse_intervention_list(raw_list: list[dict]) -> list[Intervention]:
+    """The optional `interventions:` section (docs/10-agent-autonomy-and-
+    narrative-intervention.md) -- deliberately a much smaller shape than
+    `beats:`: just `id`/`precondition`/`effects`/`repeatable`, no `goals`/
+    `priority`/`must_follow`/`ends_story`. An intervention isn't a
+    narrative event of its own; it's the Narrative Manager nudging world
+    state so an *ordinary* beat's precondition becomes newly satisfiable."""
+    return [
+        Intervention(
+            id=raw["id"],
+            precondition=_compile_precondition(raw["precondition"]),
+            effects=dict(raw.get("effects", {})),
+            repeatable=bool(raw.get("repeatable", False)),
+        )
+        for raw in raw_list
+    ]
+
+
+def _load_beats(path: Path) -> tuple[list[Beat], list[StoryArc], list[Intervention]]:
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
 
     arcs = [
@@ -233,11 +247,11 @@ def _load_beats(path: Path) -> tuple[list[Beat], list[StoryArc], list[Beat]]:
 
     beats = _parse_beat_list(data.get("beats", []))
     # Optional (docs/10-agent-autonomy-and-narrative-intervention.md): the
-    # Narrative Manager's own corrective/steering beats, a second, separate
-    # pool. Absent entirely -> [] -> BeatSequencer.next_intervention()
-    # always returns None -> zero behavior change for a story that doesn't
-    # author this section (both existing example stories don't).
-    interventions = _parse_beat_list(data.get("interventions", []))
+    # Narrative Manager's own world-state nudges. Absent entirely -> [] ->
+    # BeatSequencer.apply_interventions() is a no-op -> zero behavior
+    # change for a story that doesn't author this section (both existing
+    # example stories don't).
+    interventions = _parse_intervention_list(data.get("interventions", []))
 
     return beats, arcs, interventions
 
@@ -443,7 +457,11 @@ def load_story(content_dir: str | Path, player_id: str | None = None, max_turns:
     # (docs/10-agent-autonomy-and-narrative-intervention.md), which must
     # not need the sequencer itself.
     world.story_arcs = dict(sequencer.arcs)
-    world.beat_effects = {b.id: b.scoring_effects() for b in [*beats, *interventions]}
+    # Real beats only -- interventions no longer participate in
+    # beat_history at all (docs/10-agent-autonomy-and-narrative-
+    # intervention.md), so stalled() correctly only considers whether an
+    # *ordinary* beat affected a value, not a nudge itself.
+    world.beat_effects = {b.id: b.scoring_effects() for b in beats}
     narrator = TemplateNarrator(templates)
 
     # Any cast agent with rules registered under AMBIENT_GOAL_KIND gets an

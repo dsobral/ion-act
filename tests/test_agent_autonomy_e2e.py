@@ -30,20 +30,22 @@ def _write_story(content_dir):
         "beats:\n"
         "  - id: b_idle\n    precondition: 'always'\n    priority: -10\n    repeatable: true\n"
         "    goals: []\n"
+        "  - id: b_reveal\n"
+        "    precondition: \"story('tension') >= 1\"\n"
+        "    priority: 500\n"
+        "    goals:\n"
+        "      - kind: react\n        actor: narrator\n        action: {verb: Reveal}\n"
         "interventions:\n"
         "  - id: i_nudge\n"
         "    precondition: \"stalled('tension', 2)\"\n"
-        "    priority: 1000\n"
         "    effects: {tension: 1}\n"
-        "    repeatable: true\n"
-        "    goals:\n"
-        "      - kind: react\n        actor: narrator\n        action: {verb: Nudge}\n",
+        "    repeatable: true\n",
         encoding="utf-8",
     )
     (content_dir / "view_actions.yaml").write_text(
         "intro: hi\n"
         "location_descriptions: {a: 'Room A', b: 'Room B'}\n"
-        "templates:\n  Nudge: 'The manager nudges the story.'\n  BlockedMove: 'N tries the door, but it leads nowhere.'\n",
+        "templates:\n  Reveal: 'A door creaks open somewhere in the house.'\n  BlockedMove: 'N tries the door, but it leads nowhere.'\n",
         encoding="utf-8",
     )
     (content_dir / "discourse.yaml").write_text(
@@ -90,18 +92,27 @@ def test_autonomous_characters_illegal_ambient_move_is_rejected_like_a_players(t
     )  # "nonexistent_room" isn't a known location at all -- an unrecognized target, not a blocked one
 
 
-def test_intervention_fires_via_stalled_without_affecting_beats_played(tmp_path, capsys):
+def test_intervention_nudges_tension_and_the_real_beat_it_enables_fires_the_same_turn(tmp_path, capsys):
+    """The redesign's central claim, end to end: once `stalled('tension', 2)`
+    goes true, the intervention nudges `tension` to 1 *before* next_beat()
+    runs that same turn, immediately making `b_reveal` (which was
+    unsatisfiable until now) win over the ever-present `b_idle`. The
+    player only ever sees `b_reveal`'s own authored line -- there is no
+    intervention-authored text at all anymore, since Intervention has no
+    `goals`/narration of its own."""
     _write_story(tmp_path)
     story = load_story(tmp_path, player_id="p")
 
     run_story(story, console=ConsoleView(), input_fn=_scripted("wait", "wait", "wait", "quit"))
 
     out = capsys.readouterr().out
-    assert "The manager nudges the story." in out
+    assert "A door creaks open somewhere in the house." in out  # b_reveal's own text
     assert story.world.story.get("tension") >= 1  # the intervention's effect applied
-    assert story.sequencer.intervention_history  # recorded separately
-    # beats_played only reflects b_idle firing each turn, never the intervention:
-    assert all(bid == "b_idle" for bid in story.world.beat_history)
+    assert story.sequencer.intervention_history  # recorded separately (repeatable, may fire more than once)
+    assert set(story.sequencer.intervention_history) == {"i_nudge"}
+    assert "b_reveal" in story.world.beat_history  # the real beat it enabled did fire
+    # beats_played reflects only b_idle/b_reveal firing, never the intervention itself:
+    assert all(bid in ("b_idle", "b_reveal") for bid in story.world.beat_history)
 
 
 def test_autonomous_controller_is_registered_only_for_the_ambient_rule_agent():

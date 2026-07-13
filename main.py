@@ -160,41 +160,17 @@ def _resolve_one_beat(story: Story, view_manager: ViewManager, console: ConsoleV
     return True
 
 
-def _resolve_intervention(story: Story, view_manager: ViewManager, console: ConsoleView) -> bool:
-    """A second, separate, optional pass (docs/10-agent-autonomy-and-
-    narrative-intervention.md): the Narrative Manager's own corrective/
-    steering beats, run *after* normal beat resolution each turn --
-    additive, never competing for the same turn's beat slot. A no-op
-    (returns True immediately) if the story defines no `interventions:` at
-    all, so this is invisible to every story that doesn't opt in.
-
-    Renders/witnesses only events emitted *during this call* (an explicit
-    event-count marker, not `events_this_turn()`) -- `_resolve_one_beat`
-    already rendered/witnessed everything up to this point this turn;
-    reusing `events_this_turn()` here would re-render and double-witness
-    that same batch.
-    """
-    intervention = story.sequencer.next_intervention(story.world)
-    if intervention is None:
-        return True
-
-    story.sequencer.select_intervention(intervention, story.world)
-    start = len(story.world.events)
-    unsatisfied = story.cast.perform_goals(intervention.goals, story.world)
-    new_events = story.world.events[start:]
-    story.cast.witness_turn(new_events, story.world)
-    console.render(view_manager.render_events(new_events, story.world))
-
-    if unsatisfied:
-        story.sequencer.abort_intervention(intervention, story.world)
-    else:
-        story.sequencer.succeed_intervention(intervention, story.world)
-
-    if story.world.ended:
-        console.render([ViewAction("end_story", {"ending": story.world.ending})])
-        return False
-
-    return True
+def _apply_interventions(story: Story) -> None:
+    """The Narrative Manager reaching directly into world state (docs/10-
+    agent-autonomy-and-narrative-intervention.md), *before* next_beat()
+    runs each turn -- the whole point of a nudge is to be visible to that
+    same turn's beat-precondition check, not next turn's. Produces no
+    narratable output (no view_manager/console involved at all: an
+    intervention's `world.emit("intervention_applied", ...)` is a
+    non-"domain_action" event kind, invisible to ViewManager/Cast by
+    construction), so there's nothing to render or witness here -- a
+    no-op for any story that defines no `interventions:` at all."""
+    story.sequencer.apply_interventions(story.world)
 
 
 def _run_controllers(story: Story, console: ConsoleView, controllers: dict) -> bool:
@@ -264,17 +240,19 @@ def run_story(
     if story.intro:
         print(story.intro)
 
-    # Opening: resolve whatever beat(s) fire before anyone has done
-    # anything (e.g. the story's inciting incident, doc 2 Sec. 7.4's
-    # b_collapse). If the very first beat already ends the story, stop.
-    # The turn is advanced immediately afterwards -- every _resolve_one_beat
-    # call must run in its own turn number, or the next call's
-    # events_this_turn() would still see (and re-render) this call's
-    # events too, since has_event()/events_this_turn() scope by equality
-    # against world.turn, not by "since the last call".
+    # Opening: apply any Narrative Manager nudges, then resolve whatever
+    # beat(s) fire before anyone has done anything (e.g. the story's
+    # inciting incident, doc 2 Sec. 7.4's b_collapse) -- interventions
+    # apply *before* next_beat() so a nudge is visible to this same
+    # resolution, not just a later one (docs/10-agent-autonomy-and-
+    # narrative-intervention.md). If the very first beat already ends the
+    # story, stop. The turn is advanced immediately afterwards -- every
+    # _resolve_one_beat call must run in its own turn number, or the next
+    # call's events_this_turn() would still see (and re-render) this
+    # call's events too, since has_event()/events_this_turn() scope by
+    # equality against world.turn, not by "since the last call".
+    _apply_interventions(story)
     if not _resolve_one_beat(story, view_manager, console):
-        return
-    if not _resolve_intervention(story, view_manager, console):
         return
     story.world.advance_turn()
 
@@ -282,9 +260,8 @@ def run_story(
         if not _run_controllers(story, console, controllers):
             break
 
+        _apply_interventions(story)
         if not _resolve_one_beat(story, view_manager, console):
-            break
-        if not _resolve_intervention(story, view_manager, console):
             break
 
         story.world.advance_turn()
