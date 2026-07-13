@@ -155,3 +155,51 @@ def test_autonomous_characters_move_to_a_known_but_unreachable_location_emits_bl
         e.kind == "domain_action" and e.payload.get("verb") == "BlockedMove" and e.entity_id == "n"
         for e in story.world.events
     )
+
+
+def test_interventions_py_escape_hatch_works_end_to_end(tmp_path, capsys):
+    """The full Python escape hatch (docs/10-agent-autonomy-and-narrative-
+    intervention.md §5), exercised through the real content loader and
+    run_story(), not just BeatSequencer directly: a hand-written
+    precondition (no mini-language) and a dynamically computed `apply`
+    (no fixed effects dict) still end up making an ordinary, separately-
+    authored beat fire -- narrating only that beat's own text."""
+    (tmp_path / "entities.yaml").write_text(
+        "player: p\nstory_values: {tension: 0}\n"
+        "entities:\n  - id: p\n    type: character\n    location: a\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "beats.yaml").write_text(
+        "beats:\n"
+        "  - id: b_idle\n    precondition: 'always'\n    priority: -10\n    repeatable: true\n    goals: []\n"
+        "  - id: b_reveal\n    precondition: \"story('tension') >= 1\"\n    priority: 500\n"
+        "    goals:\n      - kind: react\n        actor: narrator\n        action: {verb: Reveal}\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "view_actions.yaml").write_text(
+        "intro: hi\nlocation_descriptions: {a: 'Room A'}\n"
+        "templates:\n  Reveal: 'A door creaks open somewhere in the house.'\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "discourse.yaml").write_text("verbs: []\nacts: {}\n", encoding="utf-8")
+    (tmp_path / "interventions.py").write_text(
+        "from ion_act.beats import Intervention\n"
+        "\n"
+        "def _should_fire(world):\n"
+        "    return world.beat_count >= 1  # a hand-written condition, no mini-language string\n"
+        "\n"
+        "def _apply(world):\n"
+        "    world.story.apply({'tension': world.beat_count})  # dynamic magnitude, not a fixed literal\n"
+        "\n"
+        "def build_interventions(world):\n"
+        "    return [Intervention(id='py_nudge', precondition=_should_fire, apply=_apply)]\n",
+        encoding="utf-8",
+    )
+
+    story = load_story(tmp_path, player_id="p")
+    run_story(story, console=ConsoleView(), input_fn=_scripted("wait", "wait", "quit"))
+
+    out = capsys.readouterr().out
+    assert "A door creaks open somewhere in the house." in out
+    assert story.world.story.get("tension") >= 1
+    assert "py_nudge" in story.sequencer.intervention_history

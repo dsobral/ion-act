@@ -135,17 +135,31 @@ class Intervention:
     intervention.md) -- deliberately much smaller than `Beat`. No
     priority/weight/goals/must_follow/ends_story: an intervention isn't a
     narrative event competing for a turn's spotlight, it's the Manager
-    reaching directly into world state (`effects`) so some *ordinary*
-    beat's own precondition becomes newly satisfiable and gets selected,
-    narrated, and recorded by next_beat() exactly as always. Ending the
-    story is a dramatically significant, narratable act -- deliberately
-    left to a real, authored beat the nudge makes reachable, not to
-    invisible causal machinery."""
+    reaching directly into world state so some *ordinary* beat's own
+    precondition becomes newly satisfiable and gets selected, narrated,
+    and recorded by next_beat() exactly as always. Ending the story is a
+    dramatically significant, narratable act -- deliberately left to a
+    real, authored beat the nudge makes reachable, not to invisible
+    causal machinery.
+
+    `effects` is the declarative, common case (a fixed delta dict, exactly
+    like `Beat.effects`) -- authored via `interventions:` in `beats.yaml`.
+    `apply`, if given, *replaces* `effects` entirely and is called instead
+    (mirroring how `Beat.variant_resolver` replaces a fixed `effects` dict
+    when a beat's actual outcome needs computing at fire-time, not just
+    picking among a few fixed variants): full Python, for logic the
+    precondition mini-language and a flat effects dict can't express --
+    a dynamically computed magnitude, a custom side effect beyond a story
+    value delta, aggregating multiple agents' memories. The escape hatch
+    for this is an optional `interventions.py` (`content.py::
+    _load_interventions_py`), mirroring `cast.py`'s role for character
+    behavior (`docs/05-cast-yaml.md`)."""
 
     id: str
     precondition: Test
     effects: dict[str, float] = field(default_factory=dict)
     repeatable: bool = False
+    apply: Optional[Callable[[WorldState], None]] = None
 
 
 class BeatSequencer:
@@ -323,6 +337,14 @@ class BeatSequencer:
         Call this *before* next_beat() each turn (see main.py) -- the
         entire point of a nudge is to be visible to that same turn's
         precondition check, not just the next one.
+
+        `world.intervention_history`/`world.interventions_used` are
+        mirrored here (same pattern as `select()` mirroring
+        `world.beat_history`/`beats_used`) so a Python-authored
+        `interventions.py` precondition, or the mini-language's
+        `intervention_used()`/`intervention_times()` helpers
+        (ion_act/content.py), can coordinate against what's already fired
+        -- e.g. "don't nudge again for 5 turns after this last fired."
         """
         fired: list[str] = []
         for intervention in self.interventions.values():
@@ -330,10 +352,15 @@ class BeatSequencer:
                 continue
             if not intervention.precondition(world):
                 continue
-            world.story.apply(intervention.effects)
+            if intervention.apply is not None:
+                intervention.apply(world)
+            else:
+                world.story.apply(intervention.effects)
             world.emit("intervention_applied", None, intervention_id=intervention.id)
             self.intervention_used.add(intervention.id)
             self.intervention_history.append(intervention.id)
+            world.interventions_used = set(self.intervention_used)
+            world.intervention_history.append(intervention.id)
             fired.append(intervention.id)
         return fired
 

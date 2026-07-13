@@ -49,8 +49,11 @@ and Facade (Mateas & Stern, 2002-2003). See `docs/` for the full design:
   Manager nudge world state directly, *before* beat selection, so an
   ordinary beat's own precondition becomes newly true in time for
   `next_beat()` to pick it up the same turn -- not a second narrative
-  track: an intervention narrates nothing itself. Fully additive, zero
-  behavior change for either example story.
+  track: an intervention narrates nothing itself. An optional
+  `interventions.py` (§5a) is the Python escape hatch for hand-written
+  preconditions/dynamically-computed effects, mirroring `cast.py`'s role,
+  additive with the YAML form rather than replacing it. Fully additive,
+  zero behavior change for either example story.
 
 ## Quickstart
 
@@ -206,8 +209,17 @@ optional:
   newly true in time for `next_beat()` to pick it up the same turn — an
   intervention never narrates anything itself; the only text a player
   ever sees is the ordinary beat it enabled. Tracked in its own history,
-  so it never perturbs `beats_played`. Absent entirely (both example
-  stories) means zero behavior change.
+  so it never perturbs `beats_played` (queryable via the
+  `intervention_used(id)`/`intervention_times(id)` precondition helpers).
+  Absent entirely (both example stories) means zero behavior change.
+  An optional `interventions.py` (`build_interventions(world) ->
+  list[Intervention]`, docs/10 §5a) is the Python escape hatch, mirroring
+  `cast.py`'s role: a hand-written `precondition` beyond the mini-language,
+  or an `apply(world)` callable instead of a fixed `effects` dict for a
+  dynamically computed nudge. Additive with `interventions:` YAML, not
+  "wins if present" like `cast.py`/`cast.yaml` — interventions from both
+  are simply combined, since they're independent, non-competing nudges,
+  not a single coherent policy to pick one implementation of.
 - `view_actions.yaml` — required. `intro`, `location_descriptions`, and
   `templates` (domain verb → format string, filled with `{actor}` + any
   event payload fields).

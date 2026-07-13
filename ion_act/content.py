@@ -144,6 +144,18 @@ def _build_precondition_env(world: WorldState) -> dict[str, Any]:
         (regular or intervention)? See ion_act.beats.stalled."""
         return beats_stalled(world, name, turns)
 
+    def intervention_used(intervention_id: str) -> bool:
+        """Has this intervention ever fired? Mirrors used(beat_id) but
+        over world.interventions_used, a separate namespace from beat ids
+        (docs/10-agent-autonomy-and-narrative-intervention.md §5) -- lets
+        one intervention's precondition coordinate against another's (or
+        its own, for repeatable ones) firing history."""
+        return intervention_id in world.interventions_used
+
+    def intervention_times(intervention_id: str) -> int:
+        """Mirrors times(beat_id) but over world.intervention_history."""
+        return world.intervention_history.count(intervention_id)
+
     return {
         "__builtins__": {},
         "story": story,
@@ -156,6 +168,8 @@ def _build_precondition_env(world: WorldState) -> dict[str, Any]:
         "reachable": reachable,
         "arc_drift": arc_drift,
         "stalled": stalled,
+        "intervention_used": intervention_used,
+        "intervention_times": intervention_times,
         "beats_played": world.beat_count,
         "always": True,
     }
@@ -230,6 +244,36 @@ def _parse_intervention_list(raw_list: list[dict]) -> list[Intervention]:
         )
         for raw in raw_list
     ]
+
+
+def _load_interventions_py(content_dir: Path, world: WorldState) -> list[Intervention]:
+    """Optional `interventions.py`, exposing `build_interventions(world)
+    -> list[Intervention]` -- the Python escape hatch for intervention
+    logic the declarative `interventions:` YAML shape can't express
+    (a dynamically computed `apply` instead of a fixed `effects` dict, a
+    precondition aggregating multiple agents' memories, ...), mirroring
+    `cast.py`'s role for character behavior (`docs/05-cast-yaml.md`).
+
+    Unlike `cast.py`/`cast.yaml` (where `cast.py` wins outright if a story
+    has both), this is *additive*: interventions from `interventions.py`
+    and `interventions:` YAML are simply combined into one list
+    (`load_story()`). There's no "which one wins" question here the way
+    there is for character behavior -- interventions are independent,
+    non-competing nudges (`BeatSequencer.apply_interventions` already
+    fires every satisfied one each turn), not a single coherent policy
+    a story picks one implementation of. `id`s must be unique across both
+    sources; a collision is resolved by ordinary dict semantics (whichever
+    is loaded second wins silently -- YAML first, then interventions.py)."""
+    path = content_dir / "interventions.py"
+    if not path.exists():
+        return []
+    spec = importlib.util.spec_from_file_location(
+        f"ion_act_content_interventions__{content_dir.name}", path
+    )
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return list(module.build_interventions(world))
 
 
 def _load_beats(path: Path) -> tuple[list[Beat], list[StoryArc], list[Intervention]]:
@@ -450,6 +494,14 @@ def load_story(content_dir: str | Path, player_id: str | None = None, max_turns:
     # remembers(agent_id, ...) -- see _build_precondition_env above.
     for agent in cast.agents.values():
         world.agent_memories[agent.entity_id] = agent.memory
+
+    # Additive with the YAML-declared interventions above, not "wins if
+    # present" (docs/10-agent-autonomy-and-narrative-intervention.md,
+    # _load_interventions_py's own docstring for why). Called after
+    # agent_memories is populated so a Python-authored build_interventions
+    # can inspect it if it wants to, though its closures would see it live
+    # either way (`world` is the same mutable object throughout).
+    interventions = interventions + _load_interventions_py(content_dir, world)
 
     sequencer = BeatSequencer(beats, arcs=arcs, interventions=interventions)
     # Mirrored onto world for the same reason as location_graph above --

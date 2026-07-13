@@ -122,13 +122,23 @@ class WorldState:
         # only ever see a WorldState, never the sequencer itself.
         # `story_arcs` backs the `arc_drift()` precondition helper (how far
         # a story value has strayed from its arc's target trajectory);
-        # `beat_effects` (beat/intervention id -> its effects dict) backs
-        # `stalled()` (has anything affected a value in the last N beats).
-        # Both are read-only lookups here (`docs/10-agent-autonomy-and-
-        # narrative-intervention.md`); typed loosely to avoid a circular
-        # import with ion_act.beats (which already imports WorldState).
+        # `beat_effects` (real-beat id -> its effects dict; interventions
+        # are deliberately excluded, see docs/10 §5) backs `stalled()` (has
+        # anything affected a value in the last N beats). Both are
+        # read-only lookups here (`docs/10-agent-autonomy-and-narrative-
+        # intervention.md`); typed loosely to avoid a circular import with
+        # ion_act.beats (which already imports WorldState).
         self.story_arcs: dict[str, Any] = {}
         self.beat_effects: dict[str, dict[str, float]] = {}
+        # Mirrored by BeatSequencer.apply_interventions() every time an
+        # intervention fires (same pattern as beat_history/beats_used
+        # above) -- lets a Python-authored interventions.py precondition,
+        # or the intervention_used()/intervention_times() mini-language
+        # helpers, coordinate against what's already fired (e.g. "don't
+        # nudge again for 5 turns"). docs/10-agent-autonomy-and-narrative-
+        # intervention.md §5.
+        self.intervention_history: list[str] = []
+        self.interventions_used: set[str] = set()
 
     # -- entities ---------------------------------------------------
     def add_entity(self, entity: Entity) -> None:

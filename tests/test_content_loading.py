@@ -156,6 +156,39 @@ def test_load_story_leaves_location_graph_none_when_locations_key_is_absent():
     assert handshake.location_graph is None
 
 
+def test_interventions_py_and_interventions_yaml_are_combined_additively(tmp_path):
+    """Unlike cast.py/cast.yaml (cast.py wins outright), interventions.py
+    and interventions: YAML are simply merged -- neither "wins"
+    (docs/10-agent-autonomy-and-narrative-intervention.md,
+    _load_interventions_py's own docstring for why: interventions are
+    independent, non-competing nudges, not a single coherent policy)."""
+    _write_minimal_story(tmp_path)
+    (tmp_path / "beats.yaml").write_text(
+        "beats: []\n"
+        "interventions:\n"
+        "  - id: from_yaml\n    precondition: 'always'\n    effects: {x: 1}\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "interventions.py").write_text(
+        "from ion_act.beats import Intervention\n"
+        "def build_interventions(world):\n"
+        "    return [Intervention(id='from_python', precondition=lambda w: True, effects={'y': 1})]\n",
+        encoding="utf-8",
+    )
+
+    story = load_story(tmp_path, player_id="player")
+
+    assert set(story.sequencer.interventions) == {"from_yaml", "from_python"}
+
+
+def test_interventions_py_is_optional(tmp_path):
+    _write_minimal_story(tmp_path)  # no interventions.py at all
+
+    story = load_story(tmp_path, player_id="player")
+
+    assert story.sequencer.interventions == {}
+
+
 def _write_minimal_story(content_dir):
     (content_dir / "entities.yaml").write_text(
         "player: player\nentities:\n  - id: someone\n    type: character\n    location: room\n",

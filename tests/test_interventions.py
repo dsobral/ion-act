@@ -204,3 +204,83 @@ def test_a_nudge_applied_before_next_beat_is_visible_to_that_same_selection():
     sequencer.apply_interventions(world)
 
     assert sequencer.next_beat(world) is beat  # satisfiable immediately, same pass
+
+
+# -- Intervention.apply (the Python escape hatch's dynamic-effect hook) -----
+
+
+def test_apply_is_called_instead_of_the_static_effects_dict_when_given():
+    world = _world()
+    calls = []
+    intervention = Intervention(
+        id="dynamic",
+        precondition=lambda w: True,
+        effects={"tension": 999},  # must be ignored -- apply() takes over entirely
+        apply=lambda w: (calls.append(w), w.story.apply({"tension": 5})),
+    )
+    sequencer = BeatSequencer([], interventions=[intervention])
+
+    sequencer.apply_interventions(world)
+
+    assert calls == [world]
+    assert world.story.get("tension") == 5  # not 999
+
+
+def test_apply_can_compute_a_dynamic_magnitude():
+    """The motivating case for `apply`: a nudge proportional to something
+    computed at fire-time, not a fixed literal delta."""
+    world = _world()
+    world.story_arcs = {"tension": StoryArc(name="tension", initial=0, avg_target=10, beat_max=10)}
+    world.beat_count = 5  # drift = 5
+
+    def _apply(world):
+        from ion_act.beats import arc_drift
+
+        world.story.apply({"suspicion": min(2, round(arc_drift(world, "tension") / 2))})
+
+    intervention = Intervention(id="proportional", precondition=lambda w: True, apply=_apply)
+    sequencer = BeatSequencer([], interventions=[intervention])
+
+    sequencer.apply_interventions(world)
+
+    assert world.story.get("suspicion") == 2  # min(2, round(5/2)) == 2
+
+
+def test_a_plain_intervention_has_no_apply_by_default():
+    assert Intervention(id="x", precondition=lambda w: True).apply is None
+
+
+# -- world.intervention_history / interventions_used mirroring --------------
+
+
+def test_intervention_firing_is_mirrored_onto_world():
+    world = _world()
+    intervention = _intervention("nudge", lambda w: True, repeatable=True)
+    sequencer = BeatSequencer([], interventions=[intervention])
+
+    sequencer.apply_interventions(world)
+
+    assert world.intervention_history == ["nudge"]
+    assert world.interventions_used == {"nudge"}
+
+    sequencer.apply_interventions(world)
+
+    assert world.intervention_history == ["nudge", "nudge"]
+
+
+def test_intervention_used_and_intervention_times_precondition_helpers():
+    from ion_act.content import _build_precondition_env
+
+    world = _world()
+    env = _build_precondition_env(world)
+    assert env["intervention_used"]("nudge") is False
+    assert env["intervention_times"]("nudge") == 0
+
+    sequencer = BeatSequencer([], interventions=[_intervention("nudge", lambda w: True, repeatable=True)])
+    sequencer.apply_interventions(world)
+    sequencer.apply_interventions(world)
+
+    env = _build_precondition_env(world)  # fresh env, same world -- mirrors are live on world
+    assert env["intervention_used"]("nudge") is True
+    assert env["intervention_times"]("nudge") == 2
+    assert env["intervention_used"]("never_fired") is False
