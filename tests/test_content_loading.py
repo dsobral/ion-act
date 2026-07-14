@@ -156,6 +156,35 @@ def test_load_story_leaves_location_graph_none_when_locations_key_is_absent():
     assert handshake.location_graph is None
 
 
+def test_load_story_wires_the_optional_location_image_hint(tmp_path):
+    """docs/12-web-view-design.md §1/§4.6: an optional `image:` key on a
+    location ends up on Story.location_images, purely additive and ignored
+    by anything (like ConsoleView) that doesn't care about it."""
+    (tmp_path / "entities.yaml").write_text(
+        "player: player\n"
+        "entities:\n  - id: player\n    type: character\n    location: room_a\n"
+        "locations:\n"
+        "  room_a:\n    exits: [room_b]\n    image: room_a.png\n"
+        "  room_b:\n    exits: [room_a]\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "beats.yaml").write_text("beats: []\n", encoding="utf-8")
+    (tmp_path / "view_actions.yaml").write_text("intro: hi\n", encoding="utf-8")
+    (tmp_path / "discourse.yaml").write_text("verbs: []\nacts: {}\n", encoding="utf-8")
+
+    story = load_story(tmp_path, player_id="player")
+
+    assert story.location_images == {"room_a": "room_a.png"}
+
+
+def test_load_story_leaves_location_images_empty_when_no_image_hints_authored():
+    tea = load_story("content/tea_for_three")  # authors locations: but no image: hints
+    handshake = load_story("content/the_handshake")  # no locations: block at all
+
+    assert tea.location_images == {}
+    assert handshake.location_images == {}
+
+
 def test_interventions_py_and_interventions_yaml_are_combined_additively(tmp_path):
     """Unlike cast.py/cast.yaml (cast.py wins outright), interventions.py
     and interventions: YAML are simply merged -- neither "wins"

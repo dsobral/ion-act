@@ -28,7 +28,7 @@ from __future__ import annotations
 import json
 from typing import Callable, Iterable, TYPE_CHECKING
 
-from ion_act.discourse import DiscourseAct, DiscourseParser
+from ion_act.discourse import DiscourseAct, DiscourseParser, current_targets
 from ion_act.llm_client import LLMConfig, chat
 from ion_act.llm_prompts import PromptSet
 
@@ -111,28 +111,17 @@ class LLMDiscourseParser:
     # -- prompt assembly (pure, unit-testable without any network) --------
 
     def _current_targets(self) -> tuple[str | None, list[str], list[str]]:
-        """Returns (current_location, reachable_locations, visible_entities),
-        scoped to *this turn* -- not, e.g., every location the story has
-        ever defined (docs/07-action-legality.md's "LLM vocabulary
-        scoping"). `current_location` is None when `world`/`player_id`
-        weren't given at construction time, signaling callers to fall back
-        to the static `self.valid_targets` list instead (backward
-        compatible with direct/test construction)."""
+        """`current_location` is None when `world`/`player_id` weren't
+        given at construction time, signaling callers to fall back to the
+        static `self.valid_targets` list instead (backward compatible with
+        direct/test construction). Otherwise delegates to the shared
+        `ion_act.discourse.current_targets()` (docs/13-web-view-
+        implementation.md), also used by the web view's action/target
+        picker (docs/12-web-view-design.md §2) -- one implementation, not
+        two copies of the same reachability logic."""
         if self.world is None or self.player_id is None:
             return None, [], []
-
-        current = self.world.entity(self.player_id).location
-        if self.location_graph is not None:
-            exits = self.location_graph.get(current, [])
-            reachable = sorted(dest for dest, gate in exits if gate is None or gate(self.world))
-        else:
-            # No graph authored for this story -- legacy full connectivity
-            # (docs/07-action-legality.md), so every known location is a
-            # valid `go` target from anywhere.
-            reachable = sorted(self.all_locations)
-
-        visible = sorted(e.id for e in self.world.entities_at(current) if e.id != self.player_id)
-        return current, reachable, visible
+        return current_targets(self.world, self.player_id, self.location_graph, self.all_locations)
 
     def _build_messages(self, text: str) -> list[dict[str, str]]:
         kinds = ", ".join(sorted(self.valid_kinds) + ["none"])

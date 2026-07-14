@@ -12,7 +12,7 @@ presentation-medium specifics.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Protocol
 
 from ion_act.narrator import Narrator
 from ion_act.world import Event, WorldState
@@ -22,6 +22,17 @@ from ion_act.world import Event, WorldState
 class ViewAction:
     kind: str  # "print_line" | "describe_location" | "end_story"
     payload: dict[str, Any] = field(default_factory=dict)
+
+
+class Presentation(Protocol):
+    """What any driver of a Story's turn loop needs from a presentation
+    layer (docs/06-view-layer-expansion.md §0, formalized in docs/13-web-
+    view-implementation.md once a second implementation existed to justify
+    it): just somewhere to send a batch of ViewActions. `ConsoleView`
+    already satisfies this structurally, unchanged; `ion_act.session.
+    StorySession`'s non-printing collector is the second implementation."""
+
+    def render(self, actions: list["ViewAction"]) -> None: ...
 
 
 class ViewManager:

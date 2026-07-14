@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>ion_act</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="app">
+    <section id="left">
+      <div id="location-pane">
+        <h2 id="location-name">&nbsp;</h2>
+        <div id="location-image" class="placeholder"></div>
+        <p id="location-description"></p>
+      </div>
+      <div id="recent-pane">
+        <h3>Just happened</h3>
+        <p id="recent-text">&mdash;</p>
+      </div>
+      <div id="picker-pane">
+        <h3>Actions</h3>
+        <div id="act-buttons"></div>
+        <div id="target-buttons"></div>
+      </div>
+    </section>
+    <section id="right">
+      <div id="log"></div>
+      <form id="input-form">
+        <input id="input-box" type="text" autocomplete="off" placeholder="What do you do?" disabled>
+        <button id="send-button" type="submit" disabled>Send</button>
+      </form>
+    </section>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>

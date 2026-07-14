@@ -392,6 +392,29 @@ def _load_locations(content_dir: Path) -> dict[str, list[tuple[str, Callable[[Wo
     return graph
 
 
+def _load_location_images(content_dir: Path) -> dict[str, str]:
+    """Loads the optional `image:` hint per location from entities.yaml's
+    `locations:` block (docs/12-web-view-design.md §1/§4.6, docs/13-web-
+    view-implementation.md) -- a purely additive presentation hint, ignored
+    entirely by ConsoleView or any other medium that doesn't care about it.
+    A story with no `locations:` block at all, or no `image:` key on a
+    given location, simply gets no entry for it here; the web view falls
+    back to a placeholder in that case. Its own small, independent parse
+    (mirroring `_load_locations` immediately above) rather than piggy-
+    backing on that function's return shape, since connectivity and
+    presentation hints are unrelated concerns that happen to live in the
+    same YAML block.
+    """
+    path = content_dir / "entities.yaml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    raw = data.get("locations") or {}
+    return {
+        location_id: spec["image"]
+        for location_id, spec in raw.items()
+        if isinstance(spec, dict) and spec.get("image")
+    }
+
+
 def _load_cast_yaml(content_dir: Path) -> Cast | None:
     """Loads content/<story>/cast.yaml if present: a purely declarative
     alternative to cast.py for the common "conditioned, non-repeating
@@ -485,6 +508,7 @@ def load_story(content_dir: str | Path, player_id: str | None = None, max_turns:
     templates, location_descriptions, intro = _load_view_actions(content_dir / "view_actions.yaml")
     discourse_parser, act_table = _load_discourse(content_dir)
     location_graph = _load_locations(content_dir)
+    location_images = _load_location_images(content_dir)
     # Mirrored onto world (not just Story) so the reachable() precondition
     # helper below can see it -- preconditions only ever receive `world`.
     world.location_graph = location_graph
@@ -543,5 +567,6 @@ def load_story(content_dir: str | Path, player_id: str | None = None, max_turns:
         discourse_parser=discourse_parser,
         act_table=act_table,
         location_graph=location_graph,
+        location_images=location_images,
         controllers=controllers,
     )

@@ -27,7 +27,11 @@ has *something* to fall back on, not because any story is coupled to it.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Callable, Iterable, Protocol, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from ion_act.story import Story
+    from ion_act.world import WorldState  # avoids a runtime import cycle
 
 
 @dataclass(frozen=True)
@@ -128,6 +132,64 @@ class KeywordDiscourseParser:
                 return DiscourseAct(kind=kind, target=target or None)
 
         return None
+
+
+def current_targets(
+    world: "WorldState",
+    player_id: str,
+    location_graph: dict[str, list[tuple[str, Callable[["WorldState"], bool] | None]]] | None,
+    all_locations: Iterable[str],
+) -> tuple[str, list[str], list[str]]:
+    """Returns (current_location, reachable_locations, visible_entities),
+    scoped to *this turn* -- not, e.g., every location the story has ever
+    defined (docs/07-action-legality.md's "LLM vocabulary scoping").
+    Promoted from `LLMDiscourseParser._current_targets()` (docs/13-web-
+    view-implementation.md) into a free function so a second caller
+    (`available_acts()` below, used by the web view's action/target picker,
+    docs/12-web-view-design.md §2) can reuse the exact same logic instead
+    of a second copy of it."""
+    current = world.entity(player_id).location
+    if location_graph is not None:
+        exits = location_graph.get(current, [])
+        reachable = sorted(dest for dest, gate in exits if gate is None or gate(world))
+    else:
+        # No graph authored for this story -- legacy full connectivity
+        # (docs/07-action-legality.md), so every known location is a valid
+        # `go` target from anywhere.
+        reachable = sorted(all_locations)
+
+    visible = sorted(e.id for e in world.entities_at(current) if e.id != player_id)
+    return current, reachable, visible
+
+
+def available_acts(story: "Story", actor_id: str) -> dict[str, list[str] | None]:
+    """For each act in `story.act_table`, what targets are actually valid
+    for `actor_id` right now -- the enumeration a point-and-click UI needs
+    (docs/12-web-view-design.md §2), reusing `current_targets()` rather
+    than any story-specific knowledge:
+
+    - `special == "move"` -> the currently reachable locations.
+    - `target_kind == "entity"` -> the currently co-located entities.
+    - otherwise, if the act takes an argument at all (`arg is not None`) ->
+      `None`, meaning "needs a free-text target, not enumerable" (e.g.
+      `ask_about`'s `topic` -- a real, permanent gap, not a bug to fix).
+    - otherwise -> `[]`, meaning "no target needed at all" (e.g. `leave`,
+      `deny`).
+    """
+    _current, reachable, visible = current_targets(
+        story.world, actor_id, story.location_graph, story.location_descriptions.keys()
+    )
+    result: dict[str, list[str] | None] = {}
+    for kind, spec in story.act_table.items():
+        if spec.special == "move":
+            result[kind] = reachable
+        elif spec.target_kind == "entity":
+            result[kind] = visible
+        elif spec.arg is not None:
+            result[kind] = None
+        else:
+            result[kind] = []
+    return result
 
 
 def _normalize_target(text: str) -> str:

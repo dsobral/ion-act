@@ -1,0 +1,121 @@
+:root {
+  color-scheme: light dark;
+  --border: #8888;
+}
+
+body {
+  margin: 0;
+  font-family: system-ui, sans-serif;
+  height: 100vh;
+}
+
+#app {
+  display: flex;
+  height: 100vh;
+}
+
+#left {
+  width: 34%;
+  min-width: 260px;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--border);
+  padding: 0.75rem;
+  gap: 1rem;
+  overflow-y: auto;
+}
+
+#right {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  padding: 0.75rem;
+}
+
+#location-image {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 6px;
+  background-size: cover;
+  background-position: center;
+}
+
+/* Fallback rule (docs/12-web-view-design.md §1): a location with no
+   authored image gets a plain placeholder block, never a broken image. */
+#location-image.placeholder {
+  background-color: #7773;
+  background-image: repeating-linear-gradient(45deg, #8884 0 10px, transparent 10px 20px);
+}
+
+#recent-pane, #picker-pane {
+  border-top: 1px solid var(--border);
+  padding-top: 0.75rem;
+}
+
+#recent-text {
+  transition: opacity 0.15s ease;
+}
+#recent-text.flash {
+  opacity: 0.35;
+}
+
+#act-buttons, #target-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.4rem;
+}
+
+button.act, button.target {
+  border: 1px solid var(--border);
+  background: transparent;
+  border-radius: 4px;
+  padding: 0.3rem 0.6rem;
+  cursor: pointer;
+  font-size: 0.9rem;
+}
+
+button.act[disabled] {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+button.act.selected {
+  font-weight: bold;
+}
+
+#log {
+  flex: 1;
+  overflow-y: auto;
+  padding-bottom: 0.5rem;
+}
+
+#log p {
+  margin: 0.35em 0;
+}
+
+#log p.ambient {
+  opacity: 0.7;
+  font-style: italic;
+}
+
+#log p.location {
+  font-weight: bold;
+}
+
+#log p.ending {
+  font-weight: bold;
+  text-align: center;
+  margin-top: 1rem;
+}
+
+#input-form {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+#input-box {
+  flex: 1;
+  padding: 0.5rem;
+}

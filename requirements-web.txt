@@ -1,0 +1,5 @@
+# Optional -- only needed to run the web view (docs/12-web-view-design.md,
+# docs/13-web-view-implementation.md). The core engine, both example
+# stories, and the console entry point work with zero extra installs;
+# this is not part of requirements.txt on purpose.
+flask>=3.0

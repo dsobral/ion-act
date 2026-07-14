@@ -34,6 +34,13 @@ class Story:
     # populates this from entities.yaml's optional `locations:` key; hand-built
     # Story objects (tests) default to None, unaffected.
     location_graph: dict[str, list[tuple[str, Callable[[WorldState], bool] | None]]] | None = None
+    # Optional per-location image hint (docs/12-web-view-design.md §1/§4.6):
+    # location id -> an author-supplied image path/URL. Empty by default so
+    # hand-built Story objects (tests) and stories that never author an
+    # `image:` key are unaffected; ConsoleView (and any other medium that
+    # doesn't care) simply never looks at this field. Populated by
+    # content.load_story() from entities.yaml's `locations:` block.
+    location_images: dict[str, str] = field(default_factory=dict)
     # Overridden by content.load_story() from entities.yaml's `player:` key
     # (see docs update: player_id is content data, not an engine default).
     player_id: str = "player"

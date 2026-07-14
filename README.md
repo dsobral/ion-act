@@ -61,6 +61,21 @@ and Facade (Mateas & Stern, 2002-2003). See `docs/` for the full design:
   provide is already covered more cheaply by existing mechanisms), with
   a concrete scale threshold for revisiting it and a cheaper first step
   (a plain `scene` story value) than the full hierarchy.
+- [`docs/12-web-view-design.md`](docs/12-web-view-design.md) — a concrete
+  layout for docs/06 §A's web target (log + input, current-location pane,
+  a recent-moment panel, a click-to-compose action/target picker built on
+  the existing text pipeline rather than a second endpoint), and an honest
+  list of what's genuinely hard: `Story.step()` as the load-bearing
+  prerequisite, why beat attribution is deliberately left unsolved, and
+  why `ask_about`'s free-text target can never be button-enumerated.
+- [`docs/13-web-view-implementation.md`](docs/13-web-view-implementation.md)
+  — what actually got built for docs/12's design: `StorySession`
+  (`ion_act/session.py`) as the concrete `Story.step()`, a two-route Flask
+  backend (`web/app.py`), and a build-step-free HTML/JS/CSS frontend
+  (`web/static/`), plus a real ambiguity found along the way (an empty
+  target list can mean "no target needed" or "no target valid right now"
+  — indistinguishable without a backend change, so greying out acts was
+  dropped rather than guessed at).
 
 ## Quickstart
 
@@ -97,6 +112,23 @@ unreachable locations, dangling `must_follow` references, and (best
 effort, with stated limitations) beat preconditions that can never be
 satisfied given every beat's own effects. Exits `1` if it finds anything
 at `FAIL` level, `0` otherwise.
+
+## Optional: the web view
+
+```
+pip install -r requirements-web.txt
+python -m web.app --content content/tea_for_three
+```
+
+Then open `http://127.0.0.1:5000/`. A minimal, build-step-free HTML/JS/CSS
+frontend (`docs/12-web-view-design.md`, `docs/13-web-view-implementation.md`)
+talking to a two-route Flask backend (`web/app.py`) over `StorySession`
+(`ion_act/session.py`) -- the same `Story`, `BeatSequencer`, and action-
+legality layer as the console, just driven one HTTP turn at a time instead
+of a blocking loop. `--content content/the_handshake` runs the other
+example story unmodified -- nothing web-specific is story-specific.
+Single-process, in-memory sessions only; not part of `requirements.txt`,
+so the core engine and console entry point need no extra installs.
 
 ## Optional: LLM-backed narration and input parsing
 
